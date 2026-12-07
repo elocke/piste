@@ -20,6 +20,9 @@ changes in with it isn't released.
 
 ## Unreleased
 
+## v0.1.3 (2026-12-07)
+- Inputs updated (flake.lock).
+
 ## v0.1.2 (2026-11-30)
 - piste-guard: a `guard-edit` hook (in the `guard` preset) denies Claude's edit tools inside main checkouts listed in `~/.config/piste/protected-checkouts`; no list, no effect.
 - Inputs updated (flake.lock).
