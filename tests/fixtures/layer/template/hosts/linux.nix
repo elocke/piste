@@ -10,7 +10,7 @@
     homeDirectory = "@home@";
     # The home-manager release this overlay started at; leave it as it is
     # (home-manager's news says when a change is worth bumping it for).
-    stateVersion = "26.11";
+    stateVersion = "27.05";
   };
 
   programs.git.settings.user = {

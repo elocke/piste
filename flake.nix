@@ -87,6 +87,12 @@
             # playwright-mcp replaces nixpkgs' own, which trails upstream.
             inherit (mcp-servers-nix.overlays.default final prev) playwright-mcp;
 
+            # codex-cli-nix's package.nix takes `libz`, which nixpkgs removed on
+            # 2026-12-03 (an unmaintained zlib fork). Hand it zlib instead. Drop
+            # this once upstream sadjow/codex-cli-nix switches to zlib.
+            codex = base.codex.override { libz = final.zlib; };
+            codex-node = base.codex-node.override { libz = final.zlib; };
+
             # gemini-cli-nix wrapper points at dist/index.js, but @google/gemini-cli
             # has shipped its entry at bundle/gemini.js since v0.38. Rewrite the
             # wrapper post-install. Drop this once upstream nklmilojevic/gemini-cli-nix

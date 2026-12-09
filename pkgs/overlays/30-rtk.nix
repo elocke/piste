@@ -2,24 +2,24 @@
 self: super:
 
 let
-  version = "1.1.0";
+  version = "1.3.0";
 
   platformMap = {
     "aarch64-darwin" = {
       asset = "rtk-aarch64-apple-darwin.tar.gz";
-      hash = "19rv0ypnqsi40aqmsg13vqwlrw10ni74wp69bq8hpyacjnq779wd";
+      hash = "0d7idscygp69ymlzdlxq4737l0526zinpkfmnh7ib54js7jfs5gq";
     };
     "x86_64-darwin" = {
       asset = "rtk-x86_64-apple-darwin.tar.gz";
-      hash = "083cd844cah01zl75ni5a46lqb5r7wf9pi09cj744n1bajwyh8qy";
+      hash = "0bzfnr45mp0q68590rz5g0z4iw87h1vq3mysklyha6dig0q082n6";
     };
     "x86_64-linux" = {
       asset = "rtk-x86_64-unknown-linux-musl.tar.gz";
-      hash = "139pr7bsnlai2gjwj9hgi8mwhkdgzbifpx59n1xabnl9jhdssm4l";
+      hash = "0qrim1m8f1rw9m190zvm1m1srpys9k14xaj2khd6m4hm249q9vyd";
     };
     "aarch64-linux" = {
       asset = "rtk-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "1v8rjzw2h7rlgjlrsxphyjhfyl56q6plilspnyy8960jn0x0rh55";
+      hash = "0aqrnbizma95m2a9vadjy1g9vrl5rx0h83ps8yj2fs0kj7lh3x45";
     };
   };
 
