@@ -19,6 +19,8 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+- Herdr app 0.1.21 and herdr-core 0.1.23 (from 0.1.7 and 0.1.14), rtk 1.3.0 (from 1.1.0).
+- Inputs updated (flake.lock). nixpkgs removed `libz`, which codex-cli-nix's codex still asks for; `overlays.ai` hands it `zlib` until upstream switches.
 
 ## v0.1.2 (2026-11-30)
 - piste-guard: a `guard-edit` hook (in the `guard` preset) denies Claude's edit tools inside main checkouts listed in `~/.config/piste/protected-checkouts`; no list, no effect.
