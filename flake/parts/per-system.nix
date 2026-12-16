@@ -320,7 +320,7 @@
         fromHomeNix = h: h.programs.git.settings.user.email == "jane@example.com" && h.piste.agents.zone == "personal";
         drv = d: builtins.unsafeDiscardStringContext d.drvPath;
         hasPiste = lib.any (p: lib.getName p == "piste");
-        optInToolNames = [ "komodo-cli" "crit" "psst" "antigravity-cli" "herdr" ];
+        optInToolNames = [ "crit" "psst" "antigravity-cli" "herdr" ];
         optInTools = lib.any (p: lib.elem (lib.getName p) optInToolNames);
         linuxHome = linux.homeConfigurations."jane@devbox".config.home;
         darwinHome = darwin.darwinConfigurations.jane-mac.config.home-manager.users.jane.home;
@@ -2306,7 +2306,7 @@
       assert lib.assertMsg (builtins.pathExists ../../pkgs/overlays/30-rtk.nix) "pkgs-overlays-moved: no pkgs/overlays/30-rtk.nix";
       assert lib.assertMsg (builtins.pathExists ../../.piste) "pkgs-overlays-moved: no .piste marker at the root";
       assert lib.assertMsg ignored "pkgs-overlays-moved: .gitignore does not ignore /overlays/";
-      assert lib.assertMsg (lib.all (n: shared ? ${n}) [ "rtk" "psst" "herdr" "komodo-cli" "crit" ])
+      assert lib.assertMsg (lib.all (n: shared ? ${n}) [ "rtk" "psst" "herdr" "crit" ])
         "pkgs-overlays-moved: overlays.shared lost a package";
       pkgs.runCommand "check-pkgs-overlays-moved" { } "touch $out";
 

@@ -450,7 +450,6 @@ func TestPreflightNix(t *testing.T) {
 const preflightConfigs = `{
   external = { boot.loader.external = { enable = true; installHook = "/run/current-system/sw/bin/true"; }; };
   limine = { boot.loader.limine.enable = true; };
-  refind = { boot.loader.refind.enable = true; };
   none = { };
   narrow = { security.sudo.extraRules = [ { users = [ "jane" ];
     commands = [ { command = "/run/current-system/sw/bin/systemctl"; options = [ "NOPASSWD" ]; } ]; } ]; };
@@ -504,7 +503,7 @@ in builtins.mapAttrs (_: m: preflight "jane" (system m)) ` + preflightConfigs
 		name             string
 		loader, nopasswd bool
 	}{
-		{"external", true, false}, {"limine", true, false}, {"refind", true, false}, {"none", false, false},
+		{"external", true, false}, {"limine", true, false}, {"none", false, false},
 		{"narrow", false, false}, {"all", false, true}, {"wheelAll", false, true}, {"allNoOption", false, false},
 	} {
 		f := got[c.name]

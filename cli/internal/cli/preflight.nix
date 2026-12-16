@@ -34,7 +34,9 @@ in
   WheelNeedsPassword = sudo.wheelNeedsPassword;
   NopasswdForUser = any (r: forUser r && any nopasswd r.commands) sudo.extraRules;
   HasPassword = u != null && any (o: u.${o} != null) passwords;
-  BootLoader = loader.systemd-boot.enable || (loader.grub.enable && (loader.grub.devices != [ ] || loader.grub.mirroredBoots != [ ])) || loader.generic-extlinux-compatible.enable || (loader.external.enable or false) || (loader.limine.enable or false) || (loader.refind.enable or false);
+  # nixpkgs removed boot.loader.refind (2026-12); reading it there throws, so
+  # tryEval keeps rEFInd counted on an older nixpkgs and false on a newer one.
+  BootLoader = loader.systemd-boot.enable || (loader.grub.enable && (loader.grub.devices != [ ] || loader.grub.mirroredBoots != [ ])) || loader.generic-extlinux-compatible.enable || (loader.external.enable or false) || (loader.limine.enable or false) || (let r = builtins.tryEval (loader.refind.enable or false); in r.success && r.value);
   IsContainer = config.boot.isContainer;
   RootDevice = if root == null || root.device == null then "" else root.device;
 }

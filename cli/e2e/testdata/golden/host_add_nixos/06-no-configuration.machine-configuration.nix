@@ -14,5 +14,5 @@
   # The NixOS release this machine started at; leave it as it is
   # (`man configuration.nix` and the release notes say when a change is worth
   # bumping it for).
-  system.stateVersion = "26.11";
+  system.stateVersion = "27.05";
 }

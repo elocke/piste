@@ -9,12 +9,12 @@
 self: super:
 
 let
-  version = "0.1.7";
+  version = "0.1.21";
 
   platformMap = {
     "aarch64-darwin" = {
       asset = "herdr-app-macos-aarch64.tar.gz";
-      hash = "81af774cb0d934bf6c52b334b53270417d0d8f1d057148f97dbc2285568db11a";
+      hash = "059211c15036c5c71ae5c8dd6b7f628c787d60cfd1d189314f50c88d6a2345dc";
     };
   };
 

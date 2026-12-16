@@ -11,7 +11,7 @@
     homeDirectory = "@home@";
     # The home-manager release this machine started at; leave it as it is
     # (home-manager's news says when a change is worth bumping it for).
-    stateVersion = "26.11";
+    stateVersion = "27.05";
   };
 
   # This machine's own packages; `piste adopt` adds what you installed outside Nix here.

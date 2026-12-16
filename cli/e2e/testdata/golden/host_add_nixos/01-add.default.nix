@@ -21,7 +21,7 @@
 
       # The home-manager release this machine started at; leave it as it is
       # (home-manager's news says when a change is worth bumping it for).
-      home.stateVersion = "26.11";
+      home.stateVersion = "27.05";
 
       # Where the piste checkout is on this machine; agent skill links point
       # into it, so an edit to a SKILL.md there is live without a switch.

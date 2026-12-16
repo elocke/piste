@@ -16,7 +16,7 @@
 
       # The home-manager release this overlay started at; leave it as it is
       # (home-manager's news says when a change is worth bumping it for).
-      home.stateVersion = "26.11";
+      home.stateVersion = "27.05";
 
       programs.git.settings.user = {
         name = "@gitName@";
