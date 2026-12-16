@@ -19,8 +19,12 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
-- Herdr app 0.1.21 and herdr-core 0.1.23 (from 0.1.7 and 0.1.14), rtk 1.4.0 (from 1.1.0), komodo-cli 2.4.0 (from 2.3.4).
+- komodo-cli is no longer packaged by the engine: a tool one person uses belongs in their overlay.
+- Herdr app 0.1.21 and herdr-core 0.1.23 (from 0.1.7 and 0.1.14), rtk 1.4.0 (from 1.1.0).
 - Inputs updated (flake.lock), including codex-cli-nix, which now builds against `zlib` after nixpkgs removed `libz`.
+
+### Upgrading
+- `komodo-cli` left the engine's packages. An overlay that lists it in `piste.packages.extraPackages` or `home.packages` must package it itself (its old recipe is `pkgs/overlays/70-komodo-cli.nix` at v0.1.2).
 
 ## v0.1.2 (2026-11-30)
 - piste-guard: a `guard-edit` hook (in the `guard` preset) denies Claude's edit tools inside main checkouts listed in `~/.config/piste/protected-checkouts`; no list, no effect.

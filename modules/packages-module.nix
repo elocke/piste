@@ -157,7 +157,7 @@ let
       claude-code
       codex
       gemini-cli
-      # Opt-in tools (antigravity-cli, crit, herdr, komodo-cli, psst) are
+      # Opt-in tools (antigravity-cli, crit, herdr, psst) are
       # packaged here (pkgs/overlays/) but not installed by default: add them
       # with piste.packages.extraPackages.
 
