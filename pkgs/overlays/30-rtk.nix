@@ -2,24 +2,24 @@
 self: super:
 
 let
-  version = "1.3.0";
+  version = "1.4.0";
 
   platformMap = {
     "aarch64-darwin" = {
       asset = "rtk-aarch64-apple-darwin.tar.gz";
-      hash = "0d7idscygp69ymlzdlxq4737l0526zinpkfmnh7ib54js7jfs5gq";
+      hash = "0i3hbiqv9jix2sgyq6hv7zqlj67l6ddanp1z51js3w960d4w0agw";
     };
     "x86_64-darwin" = {
       asset = "rtk-x86_64-apple-darwin.tar.gz";
-      hash = "0bzfnr45mp0q68590rz5g0z4iw87h1vq3mysklyha6dig0q082n6";
+      hash = "0qnbmkyiwkvi0irb4pb2rva0w1nqxgp1k9s15filr1vhj6c160pq";
     };
     "x86_64-linux" = {
       asset = "rtk-x86_64-unknown-linux-musl.tar.gz";
-      hash = "0qrim1m8f1rw9m190zvm1m1srpys9k14xaj2khd6m4hm249q9vyd";
+      hash = "1ja1s5k18hgc9k18rkzayffx46k10gk98g53nxwcy2vd4qsbv16y";
     };
     "aarch64-linux" = {
       asset = "rtk-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "0aqrnbizma95m2a9vadjy1g9vrl5rx0h83ps8yj2fs0kj7lh3x45";
+      hash = "1xh9bi7xpy8k9n9lvn8jf2h0q17ia5sxfhqi2v6bp1yhwymw2myc";
     };
   };
 

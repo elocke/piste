@@ -4,25 +4,25 @@
 self: super:
 
 let
-  version = "2.3.4";
+  version = "2.4.0";
 
   # Release assets: km-x86_64 (linux), km-aarch64 (linux), km-apple (macOS universal).
   platformMap = {
     "x86_64-linux" = {
       asset = "km-x86_64";
-      hash = "0db49yflr36yn2zyv8z5356x1m7aizchmpcfn4965wzjy2sfzx6d";
+      hash = "069r1wcd3flklkq7kgp4vzl88iw24xg0x8lc45xdyhfhb6831lzn";
     };
     "aarch64-linux" = {
       asset = "km-aarch64";
-      hash = "0p1nq0wh9h7qw44c9ridaf9bvnm5fvixzk01lj4dy5r41s3f6dw3";
+      hash = "1j5l5px1lw55krr1b87zfkdgwq4230lm0b93hbmy6m55xj88pmaj";
     };
     "x86_64-darwin" = {
       asset = "km-apple";
-      hash = "1z68rw1v29wsbga3wvcz6y8ivp1i5lqb2473j2yms2is9vf8jj6i";
+      hash = "0859d18c4akg6kk1z7j60979z8w1x74v7n3sj017g1rmdg3k4pz7";
     };
     "aarch64-darwin" = {
       asset = "km-apple";
-      hash = "1z68rw1v29wsbga3wvcz6y8ivp1i5lqb2473j2yms2is9vf8jj6i";
+      hash = "0859d18c4akg6kk1z7j60979z8w1x74v7n3sj017g1rmdg3k4pz7";
     };
   };
 
