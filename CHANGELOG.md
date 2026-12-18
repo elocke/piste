@@ -19,6 +19,8 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+
+## v0.2.0 (2026-12-17)
 - komodo-cli is no longer packaged by the engine: a tool one person uses belongs in their overlay.
 - Herdr app 0.1.21 and herdr-core 0.1.23 (from 0.1.7 and 0.1.14), rtk 1.4.0 (from 1.1.0).
 - Inputs updated (flake.lock), including codex-cli-nix, which now builds against `zlib` after nixpkgs removed `libz`.
