@@ -155,7 +155,7 @@ let
   # The module order is the one the overlays wired by hand used, so list
   # options merge as they did there; the exception is nixpkgs.overlays, where
   # overlays.ai now comes first (a Mac wired by hand that didn't list it got
-  # nixpkgs' claude-code, codex and gemini-cli).
+  # nixpkgs' claude-code and codex).
   darwinHost =
     host: extra:
     (inp "darwin").lib.darwinSystem {
@@ -166,9 +166,8 @@ let
         # to hand it to nix-darwin.
         { nix.enable = lib.mkDefault false; }
         # darwinModules.platform brings pkgs/overlays/ (modules/shared) but
-        # not overlays.ai: without it a Mac's claude-code, codex and
-        # gemini-cli would be nixpkgs' (gemini-cli a removed one), not the
-        # engine's. Ahead of the host's, as overlays.shared is on Linux.
+        # not overlays.ai: without it a Mac's claude-code and codex would be
+        # nixpkgs', not the engine's. Ahead of the host's, as overlays.shared is on Linux.
         { nixpkgs.overlays = [ nf.overlays.ai ] ++ (host.overlays or [ ]); }
         (inp "home-manager").darwinModules.home-manager
         (inp "nix-homebrew").darwinModules.nix-homebrew

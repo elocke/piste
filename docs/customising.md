@@ -69,7 +69,7 @@ set, the same command-line and dev tools a Mac gets from its platform module:
 applies `piste.overlays.shared`. There is nothing to wire. (A NixOS host gets
 the set from its platform module, in `environment.systemPackages`, and trims
 it the same way at the top level of its host file. On a Mac, the AI tools in
-the set, Claude Code, Codex and Gemini CLI, come from `piste.overlays.ai`,
+the set, Claude Code and Codex, come from `piste.overlays.ai`,
 which `mkFlake` applies; the platform module brings the rest.) On a server,
 trim it in the host file:
 
@@ -122,7 +122,7 @@ name in a package set works written with dots, as `python3Packages.requests`.
 `mkFlake` refuses, and says what to change, when `fresh` has names but there
 is no `nixpkgs-fresh` input, when nixpkgs-fresh has no package of that name,
 and when the engine itself provides the package. The engine provides
-`claude-code`, `codex` and `gemini-cli`, and they move with piste releases;
+`claude-code`, `codex` and `antigravity-cli`, and they move with piste releases;
 take them out of `fresh`.
 
 ### pnpm globals
@@ -151,7 +151,7 @@ top level, or a Linux host's). `piste.packages.exclude` takes packages by name
 `piste.packages.casks.exclude` takes Homebrew casks, the extras pack's too:
 
 ```nix
-piste.packages.exclude = [ "docker" "gemini-cli" ];
+piste.packages.exclude = [ "docker" "antigravity-cli" ];
 piste.packages.dev.enable = false;           # a whole category: cli, dev, terminal, fonts, …
 piste.packages.casks.exclude = [ "google-chrome" "docker-desktop" ];
 ```

@@ -60,7 +60,7 @@ The [extras pack](#the-extras-pack) adds more.
   swaps `grep`, `find`, `ps`, `du`, `df`, `diff`, `top` or `cd`.
 - **A package set:** ripgrep, fd, bat, eza, delta, fzf, jq, yq, lazygit, btop,
   dust, zoxide, atuin and friends; just, uv, Node with pnpm, Docker, kubectl,
-  mise, and the Claude Code, Codex and Gemini CLIs. A Mac, a Linux and a
+  mise, and the Claude Code, Codex and Antigravity CLIs. A Mac, a Linux and a
   NixOS host all get it ([customising.md](docs/customising.md) trims it).
 - **On a Mac:** Ghostty, Alacritty and zellij, Nerd Fonts and Touch ID for
   sudo. The only Homebrew cask is Ghostty, managed by nix-homebrew. macOS

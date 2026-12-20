@@ -48,7 +48,7 @@ let cfg = config.piste.roles.container; in
       # never filters.
       exclude = [
         "proto"
-        "gemini-cli"
+        "antigravity-cli"
         "zrok"
         "doctl"
         "cmake"

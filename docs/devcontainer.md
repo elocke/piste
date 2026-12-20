@@ -67,7 +67,7 @@ dc = piste.lib.mkDevcontainer {
   `piste.roles.container.mutableFiles`, which the image copies as real,
   writable files. `gh`'s `config.yml` is one of them by default.
 - **Left out of the package set** (with `piste.packages.exclude`):
-  `proto`, `gemini-cli`, `zrok`, `doctl`, `cmake`, `portaudio`, `mosh`,
+  `proto`, `antigravity-cli`, `zrok`, `doctl`, `cmake`, `portaudio`, `mosh`,
   `eternal-terminal`, `bandwhich`, `iftop`, `hunspell`, `unrar`, `fontconfig`
   and `yazi`. proto pulls in gcc, and yazi's previewers pull in ffmpeg. Your
   modules can add any of them back with `extraPackages`, which `exclude`
