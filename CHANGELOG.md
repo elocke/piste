@@ -19,6 +19,7 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+- Inputs updated (flake.lock): codex 0.179.0, claude-code 2.1.353, nixpkgs, home-manager, nix-darwin and the rest.
 
 ## v0.2.0 (2026-12-17)
 - komodo-cli is no longer packaged by the engine: a tool one person uses belongs in their overlay.
