@@ -125,7 +125,7 @@ site/                           # mdBook config, SUMMARY.md and stage.pl for the
 CHANGELOG.md                    # release notes; piste --version reads the newest
 ```
 
-No config modules for claude-code, codex or gemini: the read-only Nix store blocks their
+No config modules for claude-code, codex or antigravity-cli: the read-only Nix store blocks their
 runtime config writes. Their binaries come from `packages-module.nix`;
 `~/.config/...` is managed by hand or by `piste.agents`.
 
@@ -158,7 +158,7 @@ piste.homeManagerModules.sops      # sops-nix's own home module, re-exported
 piste.homeManagerModules.vscode    # VS Code config
 
 # Overlays
-piste.overlays.ai                  # claude-code, codex, gemini-cli
+piste.overlays.ai                  # claude-code, codex
 piste.overlays.shared              # composed: overlays.ai + every overlays/*.nix
 piste.overlays.vscode              # nix-vscode-extensions
 
@@ -282,8 +282,9 @@ For tools that ship pre-built binaries, use an overlay, not nixpkgs:
    (`--dry-run` to only check): a hidden maintainer command (not in
    `piste --help`, not promised) that edits the engine's checkout.
 
-Claude Code, Codex and Gemini CLI come from the `claude-code-nix`, `codex-cli-nix` and
-`gemini-cli-nix` flake inputs (`nix flake update`), exported as `piste.overlays.ai`.
+Claude Code and Codex come from the `claude-code-nix` and `codex-cli-nix` flake inputs
+(`nix flake update`), exported as `piste.overlays.ai`. The Antigravity CLI (`agy`, Gemini
+CLI's successor) is `pkgs/overlays/60-antigravity-cli.nix`, bumped by hand (its header).
 
 ## Key patterns
 

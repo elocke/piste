@@ -29,10 +29,6 @@
       url = "github:sadjow/codex-cli-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    gemini-cli-nix = {
-      url = "github:nklmilojevic/gemini-cli-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
@@ -52,7 +48,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
-  outputs = inputs@{ self, nixpkgs, claude-code-nix, codex-cli-nix, gemini-cli-nix, flake-parts, nix-vscode-extensions, mcp-servers-nix, ... }:
+  outputs = inputs@{ self, nixpkgs, claude-code-nix, codex-cli-nix, flake-parts, nix-vscode-extensions, mcp-servers-nix, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [ ./flake/parts/per-system.nix ];
 
@@ -60,7 +56,7 @@
         # An overlay that applies once: a host may list it beside mkFlake
         # (which adds overlays.shared to a Linux host), or list overlays.ai
         # and overlays.shared, and a second application would redo every
-        # override on top of the first (gemini-cli's --replace-fail fails).
+        # override on top of the first (a --replace-fail would fail).
         # Each marks pkgs.pisteOverlays.<name>; a later copy sees it and adds
         # nothing.
         once = name: overlay: final: prev:
@@ -77,8 +73,7 @@
           let
             base =
               (claude-code-nix.overlays.default final prev)
-              // (codex-cli-nix.overlays.default final prev)
-              // (gemini-cli-nix.overlays.default final prev);
+              // (codex-cli-nix.overlays.default final prev);
           in
           base // {
             # MCP servers from mcp-servers-nix, picked one by one: its overlay
@@ -86,19 +81,6 @@
             # should not land in every pkgs. Installing one is the zone's call.
             # playwright-mcp replaces nixpkgs' own, which trails upstream.
             inherit (mcp-servers-nix.overlays.default final prev) playwright-mcp;
-
-            # gemini-cli-nix wrapper points at dist/index.js, but @google/gemini-cli
-            # has shipped its entry at bundle/gemini.js since v0.38. Rewrite the
-            # wrapper post-install. Drop this once upstream nklmilojevic/gemini-cli-nix
-            # fixes its installPhase.
-            gemini-cli = base.gemini-cli.overrideAttrs (old: {
-              postFixup = (old.postFixup or "") + ''
-                substituteInPlace $out/bin/gemini \
-                  --replace-fail \
-                    "node_modules/@google/gemini-cli/dist/index.js" \
-                    "node_modules/@google/gemini-cli/bundle/gemini.js"
-              '';
-            });
           });
 
         overlays.vscode = nix-vscode-extensions.overlays.default;

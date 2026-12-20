@@ -19,7 +19,11 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
-- Inputs updated (flake.lock): codex 0.179.0, claude-code 2.1.353, nixpkgs, home-manager, nix-darwin and the rest.
+- Gemini CLI is replaced by its successor, the Google Antigravity CLI (`agy`, 1.6.1), in the default package set; Google is retiring Gemini CLI. The `gemini-cli-nix` input is gone.
+- Inputs updated (flake.lock): codex 0.179.0, claude-code 2.1.353, home-manager, nix-darwin and the rest. nixpkgs stays where v0.2.0 had it: on the next revision fresh-editor 0.5.11 fails its own tests.
+
+### Upgrading
+- `gemini-cli` is no longer in the package set or `overlays.ai`; `antigravity-cli` (`agy`) is, in its place, so a machine that had `gemini` gets `agy` instead (run it once to sign in). To keep it off a machine, `piste.packages.exclude = [ "antigravity-cli" ]` (a `gemini-cli` there is now a no-op). An overlay that lists `gemini-cli` in `extraPackages` or `fresh` must drop it; `antigravity-cli` in `extraPackages` is now redundant.
 
 ## v0.2.0 (2026-12-17)
 - komodo-cli is no longer packaged by the engine: a tool one person uses belongs in their overlay.

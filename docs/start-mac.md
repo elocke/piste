@@ -189,7 +189,7 @@ switch and prints the command that does it when you're ready.
 
 - **Your shell:** zsh with a starship prompt, suggestions and colours as you
   type, and a set of aliases and tools: ripgrep, fd, bat, lazygit, the Claude
-  Code, Codex and Gemini CLIs and more.
+  Code, Codex and Antigravity CLIs and more.
   [piste's README](../README.md#opinions) lists them all, under Opinions.
 - **Ghostty**, a terminal app, in Applications: the Homebrew app the switch
   installed. Homebrew apps you had already stay; piste uninstalls none.

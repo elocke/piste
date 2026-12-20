@@ -320,7 +320,7 @@
         fromHomeNix = h: h.programs.git.settings.user.email == "jane@example.com" && h.piste.agents.zone == "personal";
         drv = d: builtins.unsafeDiscardStringContext d.drvPath;
         hasPiste = lib.any (p: lib.getName p == "piste");
-        optInToolNames = [ "crit" "psst" "antigravity-cli" "herdr" ];
+        optInToolNames = [ "crit" "psst" "herdr" ];
         optInTools = lib.any (p: lib.elem (lib.getName p) optInToolNames);
         linuxHome = linux.homeConfigurations."jane@devbox".config.home;
         darwinHome = darwin.darwinConfigurations.jane-mac.config.home-manager.users.jane.home;
@@ -470,7 +470,7 @@
         "linux-starter-tools: the shell runs the init of ${toString unguarded} without checking it is installed";
       assert lib.assertMsg cdAlias
         "linux-starter-tools: zoxide's init is outside its guard, or cd is aliased";
-      assert lib.assertMsg (lib.all same [ "gemini-cli" "rtk" "claude-code" ])
+      assert lib.assertMsg (lib.all same [ "codex" "antigravity-cli" "rtk" "claude-code" ])
         "linux-starter-tools: overlays.shared or overlays.ai applied twice changes a package";
       pkgs.runCommand "check-linux-starter-tools" { } "touch $out";
     # A non-interactive shell on Linux (`ssh <host> <cmd>`) finds nix: a
@@ -2073,7 +2073,7 @@
         "mkflake-fixture: the darwin host has no home-manager user t";
       # The Mac's AI tools are the engine's (overlays.ai), not nixpkgs' own.
       assert lib.assertMsg ((darwin.mac.pkgs.pisteOverlays.ai or false)
-          && darwin.mac.pkgs.gemini-cli.version == (pkgs.extend self.overlays.ai).gemini-cli.version)
+          && darwin.mac.pkgs.codex.version == (pkgs.extend self.overlays.ai).codex.version)
         "mkflake-fixture: the darwin host's nixpkgs.overlays lack overlays.ai";
       assert lib.assertMsg (box.config.piste.roles.dev.editor.enable or false)
         "mkflake-fixture: roles = [ \"dev\" ] did not import the dev role";

@@ -156,8 +156,8 @@ let
       # AI/Coding assistants (resolved via piste.overlays.ai + pkgs/overlays/)
       claude-code
       codex
-      gemini-cli
-      # Opt-in tools (antigravity-cli, crit, herdr, psst) are
+      antigravity-cli # agy: Google's successor to gemini-cli (pkgs/overlays/)
+      # Opt-in tools (crit, herdr, psst) are
       # packaged here (pkgs/overlays/) but not installed by default: add them
       # with piste.packages.extraPackages.
 

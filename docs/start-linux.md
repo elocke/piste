@@ -198,7 +198,7 @@ ready.
 
 - **Your shell's setup:** zsh with a starship prompt, suggestions and colours
   as you type, and a set of aliases and tools: ripgrep, fd, bat, lazygit, the
-  Claude Code, Codex and Gemini CLIs and more.
+  Claude Code, Codex and Antigravity CLIs and more.
   [piste's README](../README.md#opinions) lists them all, under Opinions.
 - **Your git settings,** with the name and email you gave.
 - **Your files that were in the way,** moved aside as `.backup-` files.
