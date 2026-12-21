@@ -14,7 +14,7 @@ import (
 )
 
 // ValidHarnesses a server may name.
-var ValidHarnesses = []string{"chatgpt-desktop", "claude-code", "claude-desktop", "codex"}
+var ValidHarnesses = []string{"antigravity", "chatgpt-desktop", "claude-code", "claude-desktop", "codex"}
 
 var (
 	secretShaped = regexp.MustCompile(`(^sk-|^ghp_|^github_pat_|[A-Za-z0-9]{24,})`)
@@ -558,6 +558,17 @@ func Desired(s Server, harness string) Def {
 			return def("type", "http", "url", orNil(s.URL), "headers", h)
 		}
 		return def("type", "stdio", "command", orNil(s.Command), "args", strList(s.Args), "env", envMap(s.EnvFor(harness)))
+	case "antigravity":
+		// What `agy mcp add` stores. Like Claude, agy keeps a ${VAR} in a
+		// header as written; whether it expands it is not documented.
+		if s.Transport == "http" {
+			h := map[string]any{}
+			if s.BearerEnv != "" {
+				h["Authorization"] = "Bearer ${" + s.BearerEnv + "}"
+			}
+			return def("type", "http", "url", orNil(s.URL), "headers", h)
+		}
+		return def("type", "stdio", "command", orNil(s.Command), "args", strList(s.Args), "env", envMap(s.EnvFor(harness)))
 	case "codex":
 		if s.Transport == "http" {
 			return def("type", "http", "url", orNil(s.URL), "bearer_token_env_var", orNil(s.BearerEnv), "http_headers", map[string]any{})
@@ -609,6 +620,20 @@ func ClaudeDef(e map[string]any) Def {
 	}
 	if kind == "http" || kind == "sse" {
 		return def("type", kind, "url", e["url"], "headers", mapOr(e["headers"]))
+	}
+	return def("type", "stdio", "command", e["command"], "args", listOr(e["args"]), "env", mapOr(e["env"]))
+}
+
+// AgyDef normalises an mcpServers entry of agy's mcp_config.json. A url (or
+// the legacy serverUrl) makes it http; agy's own `disabled` flag is not part
+// of the definition.
+func AgyDef(e map[string]any) Def {
+	url := e["url"]
+	if !truthy(url) {
+		url = e["serverUrl"]
+	}
+	if truthy(url) {
+		return def("type", "http", "url", url, "headers", mapOr(e["headers"]))
 	}
 	return def("type", "stdio", "command", e["command"], "args", listOr(e["args"]), "env", mapOr(e["env"]))
 }

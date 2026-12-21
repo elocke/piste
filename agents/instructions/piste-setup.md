@@ -1,5 +1,5 @@
 ---
-targets: ["claude", "codex"]
+targets: ["claude", "codex", "antigravity"]
 order: 15
 ---
 ## This machine is set up by piste

@@ -1,0 +1,7 @@
+claude mcp list
+codex mcp list --json
+codex mcp list --json
+codex mcp add gw --url https://gw.example/mcp --bearer-token-env-var GW_TOKEN
+agy mcp add --env LOG=info --env AGY=1 tool -- $WORK/h/bin/tool --flag
+agy mcp remove gw
+agy mcp add --header Authorization: Bearer ${GW_TOKEN} gw https://gw.example/mcp

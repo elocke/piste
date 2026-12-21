@@ -1714,7 +1714,9 @@
           profile = builtins.toJSON t.golden.profile;
           claude = t.golden.blocks.claude;
           codex = t.golden.blocks.codex;
-          passAsFile = [ "linkmap" "profile" "claude" "codex" ];
+          agyLinkmap = builtins.toJSON t.golden.agyLinkmap;
+          agyBlock = t.golden.agyBlock;
+          passAsFile = [ "linkmap" "profile" "claude" "codex" "agyLinkmap" "agyBlock" ];
         } ''
           python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' \
             "$linkmapPath" > linkmap.json
@@ -1724,6 +1726,10 @@
           diff -u ${golden}/profile-lean.json profile.json
           diff -u ${golden}/claude-block.md "$claudePath"
           diff -u ${golden}/codex-block.md "$codexPath"
+          python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' \
+            "$agyLinkmapPath" > agy-linkmap.json
+          diff -u ${golden}/linkmap-agy.json agy-linkmap.json
+          diff -u ${golden}/antigravity-block.md "$agyBlockPath"
           touch $out
         '';
 

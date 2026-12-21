@@ -473,11 +473,23 @@ func TestCodexSubagentOmitsSandboxMode(t *testing.T) {
 	}
 }
 
+// Antigravity has no subagent rendering yet: an explicit gap (a warning and
+// no artifact), not an unknown-harness error.
+func TestSubagentAntigravityIsAGap(t *testing.T) {
+	r, err := Subagent(canon.Antigravity, canon.Subagent{Name: "x"})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(r.Artifacts) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "antigravity: subagent x not rendered") {
+		t.Fatalf("artifacts = %v, warnings = %v", r.Artifacts, r.Warnings)
+	}
+}
+
 // A harness that isn't a known subagent target is rejected, naming the
 // harness and the known ones.
 func TestSubagentUnknownHarness(t *testing.T) {
 	_, err := Subagent("nope", canon.Subagent{Name: "x"})
-	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "(known: claude, claude-plugin, codex, hermes)") {
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "(known: claude, claude-plugin, codex, antigravity, hermes)") {
 		t.Fatalf("err = %v", err)
 	}
 }

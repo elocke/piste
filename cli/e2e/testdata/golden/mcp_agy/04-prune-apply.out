@@ -1,0 +1,11 @@
+claude-code: nothing to change (0 managed servers)
+codex: added gw
+antigravity: gw drifted (url, headers differ); re-adding
+antigravity: pruning elsewhere (declared, but not for antigravity on this host)
+antigravity: pruning old (retired in the manifest)
+antigravity: added tool
+antigravity: removed drifted gw
+antigravity: re-added gw
+antigravity: pruned elsewhere
+antigravity: pruned old
+antigravity: undeclared, left alone: mine. Declare it, add it to `retired`, or remove it by hand.

@@ -52,6 +52,14 @@ let
     zone = "personal";
   };
 
+  # The same zones for a host that also targets Antigravity (agy).
+  agyHost = agents.resolve {
+    sources = [ shared personal ];
+    presets = [ "base" "personal" ];
+    targets = [ "claude" "codex" "antigravity" ];
+    zone = "personal";
+  };
+
   # Does evaluating `x` fully throw? (tryEval catches `throw`.)
   throws = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
 in
@@ -66,6 +74,12 @@ in
       preset = "lean";
     };
     blocks = lib.listToAttrs (map (i: lib.nameValuePair i.harness i.block) personalHost.instructions);
+    # What a host targeting Antigravity gets, beside Claude and Codex.
+    agyLinkmap = {
+      inherit (agyHost) links deferred;
+      instructions = map (i: { inherit (i) harness target fragments; }) agyHost.instructions;
+    };
+    agyBlock = (lib.head (lib.filter (i: i.harness == "antigravity") agyHost.instructions)).block;
   };
 
   # Each must be true.
@@ -208,7 +222,18 @@ in
     });
     # A target that is not a known harness is an error naming it.
     unknownTarget = throws (hookHost [ "base" ] [ "claude" "nope" ]);
-    knownHarnessesListed = agents.knownHarnesses == [ "claude" "codex" ];
+    knownHarnessesListed = agents.knownHarnesses == [ "claude" "codex" "antigravity" ];
+    # A host that does not target Antigravity gets nothing for it: no link,
+    # no instruction file, whatever the presets and fragments list.
+    noAgyWithoutTarget =
+      lib.all (l: l.harness != "antigravity") personalHost.links
+      && lib.all (i: i.harness != "antigravity") personalHost.instructions
+      && lib.all (l: l.harness != "antigravity") (workHost [ work ] [ "work" ]).links;
+    # Hooks are not rendered for Antigravity yet (its own ticket): a hook
+    # that names only claude and codex does not reach an agy host.
+    hooksSkipAgy =
+      (lib.head (hookHost [ "hooks-both" ] [ "claude" "antigravity" ]).hooks.entries).harnesses
+      == [ "claude" ];
     # Missing preset.
     unknownPreset = throws (agents.resolve {
       sources = [ shared ];

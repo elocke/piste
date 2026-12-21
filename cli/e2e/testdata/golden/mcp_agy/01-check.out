@@ -1,0 +1,6 @@
+manifest: $WORK/h/src/personal/agents/agents.toml
+host: testhost
+claude-code: in sync (0 managed servers)
+antigravity: elsewhere would be pruned (declared, but not for antigravity on this host)
+antigravity: old would be pruned (retired in the manifest)
+antigravity: undeclared, never removed: mine — declare it, or add it to `retired` to have --prune remove it

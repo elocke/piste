@@ -73,6 +73,9 @@ func Subagent(harness string, a canon.Subagent) (Result, error) {
 	case canon.Hermes:
 		r.warn("hermes: subagent " + a.Name + " not rendered (Hermes subagents are profiles)")
 		return r, nil
+	case canon.Antigravity:
+		r.warn("antigravity: subagent " + a.Name + " not rendered (agy custom agents are not wired yet)")
+		return r, nil
 	}
 	return r, canon.UnknownHarness("subagents", harness)
 }

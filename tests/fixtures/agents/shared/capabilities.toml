@@ -34,6 +34,18 @@ type = "composed"
 # instructions/include/codex/<file> (or include/<file>) at build time.
 inline_imports = true
 
+# Antigravity (agy) reads the shared ~/.agents/skills, so its skills land on
+# the same paths as Codex's. Its global instructions are ~/.gemini/GEMINI.md;
+# its own import syntax differs, so imports are inlined here too.
+[antigravity.skills]
+path = ".agents/skills/{name}"
+type = "dir"
+
+[antigravity.instructions]
+path = ".gemini/GEMINI.md"
+type = "composed"
+inline_imports = true
+
 # Deliberately absent: codex.agents, codex.commands. Codex does have custom
 # agents (the adapter renders .codex/agents/<name>.toml at project scope), but
 # no user-scope agents path is wired here yet, and Codex has no commands.

@@ -1,0 +1,10 @@
+dry run: nothing is changed
+claude-code: nothing to change (0 managed servers)
+  $ codex mcp add gw --url https://gw.example/mcp --bearer-token-env-var GW_TOKEN
+antigravity: gw drifted (url, headers differ); re-adding
+antigravity: elsewhere is declared, but not for antigravity on this host; `piste mcp sync --prune` removes it
+antigravity: old is retired in the manifest; `piste mcp sync --prune` removes it
+  $ agy mcp add --env LOG=info --env AGY=1 tool -- $WORK/h/bin/tool --flag
+  $ agy mcp remove gw
+  $ agy mcp add --header 'Authorization: Bearer ${GW_TOKEN}' gw https://gw.example/mcp
+antigravity: undeclared, left alone: mine. Declare it, add it to `retired`, or remove it by hand.
