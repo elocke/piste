@@ -1,0 +1,7 @@
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+developer_instructions = '''
+You review. Never change files.
+Report findings, most severe first.
+'''

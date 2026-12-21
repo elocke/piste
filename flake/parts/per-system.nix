@@ -1716,7 +1716,8 @@
           codex = t.golden.blocks.codex;
           agyLinkmap = builtins.toJSON t.golden.agyLinkmap;
           agyBlock = t.golden.agyBlock;
-          passAsFile = [ "linkmap" "profile" "claude" "codex" "agyLinkmap" "agyBlock" ];
+          roles = builtins.toJSON t.golden.roles;
+          passAsFile = [ "linkmap" "profile" "claude" "codex" "agyLinkmap" "agyBlock" "roles" ];
         } ''
           python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' \
             "$linkmapPath" > linkmap.json
@@ -1730,6 +1731,18 @@
             "$agyLinkmapPath" > agy-linkmap.json
           diff -u ${golden}/linkmap-agy.json agy-linkmap.json
           diff -u ${golden}/antigravity-block.md "$agyBlockPath"
+          # Roles: every rendered file at its $HOME path, and the export.
+          python3 - "$rolesPath" <<'PY'
+          import json, pathlib, sys
+          d = json.load(open(sys.argv[1]))
+          for f in d["files"]:
+              p = pathlib.Path("roles/home") / f["target"]
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(f["content"])
+          pathlib.Path("roles/export.json").write_text(json.dumps(d["export"], indent=2, sort_keys=True) + "\n")
+          PY
+          diff -ru ${golden}/roles/home roles/home
+          diff -u ${golden}/roles/export.json roles/export.json
           touch $out
         '';
 
@@ -2485,6 +2498,34 @@
         lib.elem adapter (files withAgy) && !(lib.elem adapter (files noAgy))
         && has "Always prefix shell commands with `rtk`" agyBlock && !(has "@RTK.md" agyBlock)
       ) "agents-shared-presets: agy host lacks the agy-adapter wrapper or the inlined rtk instruction, or a non-agy host has the wrapper";
+      # The shared roles: a host with the subagents preset gets each role for
+      # every harness it targets, the role guard's wrapper and the roles
+      # export; the agy adapter's wrapper comes with an agy role guard; a host
+      # without the preset gets none of it.
+      assert lib.assertMsg (
+        let
+          roleHost = presets: targets: agentHome [ { piste.agents = { enable = true; zone = "personal"; inherit presets targets; }; } ];
+          files = h: lib.attrNames h.config.home.file;
+          all3 = roleHost [ "base" "subagents" ] [ "claude" "codex" "antigravity" ];
+          work = roleHost [ "base" "subagents" ] [ "claude" "codex" ];
+          none = roleHost [ "base" ] [ "claude" "codex" "antigravity" ];
+          bin = n: ".local/share/piste-agents/hooks/bin/${n}";
+          roleFiles = [
+            ".claude/agents/implementer.md" ".claude/agents/adversarial-reviewer.md"
+            ".codex/agents/implementer.toml" ".codex/implementer.config.toml"
+            ".codex/agents/adversarial-reviewer.toml" ".codex/adversarial-reviewer.config.toml"
+            ".gemini/config/agents/implementer/agent.md" ".gemini/config/agents/implementer/hooks.json"
+            ".gemini/config/agents/adversarial-reviewer/agent.md" ".gemini/config/agents/adversarial-reviewer/hooks.json"
+          ];
+          export = all3.config.piste.agents.resolved.roles.export;
+        in
+        lib.all (f: lib.elem f (files all3)) (roleFiles ++ [ (bin "role-guard") (bin "agy-adapter") ".config/piste-agents/roles.json" ])
+        && lib.all (f: lib.elem f (files work)) [ ".codex/agents/implementer.toml" ".claude/agents/implementer.md" (bin "role-guard") ]
+        && !(lib.any (f: lib.hasPrefix ".gemini/config/agents" f) (files work)) && !(lib.elem (bin "agy-adapter") (files work))
+        && !(lib.any (f: lib.elem f (files none)) (roleFiles ++ [ (bin "role-guard") ".config/piste-agents/roles.json" ]))
+        && map (r: r.name) export.roles == [ "adversarial-reviewer" "implementer" ]
+        && all3.config.warnings == [ ]
+      ) "agents-shared-presets: the subagents preset's roles, role guard or export are missing, or reach a host that doesn't select them";
       assert lib.assertMsg (lib.all (c: lib.elem "Bash(${c})" deny && lib.elem "Bash(${c} *)" deny) denied)
         "agents-shared-presets: .claude/settings.json lacks a deny rule";
       assert lib.assertMsg (lib.all (c: lib.elem "Bash(piste * ${c})" deny && lib.elem "Bash(piste * ${c} *)" deny) subs

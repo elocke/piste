@@ -1,0 +1,1 @@
+{"piste-role-guard":{"PreToolUse":[{"hooks":[{"command":"\"$HOME/.local/share/piste-agents/hooks/bin/agy-adapter\" \"$HOME/.local/share/piste-agents/hooks/bin/role-guard\" writer builder","timeout":10,"type":"command"}],"matcher":"run_command"}],"enabled":true}}

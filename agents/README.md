@@ -12,6 +12,8 @@ instructions/<topic>.md               fragments composed into CLAUDE.md / AGENTS
 instructions/include/<harness>/<f>    text inlined for `@<f>` where the harness can't import (Codex)
 presets/<name>.toml                   named sets of skills + fragments; hosts select presets
 hooks.toml + hooks/<script>           owned harness hooks (rtk rewrite, piste-guard), selected by preset (`rtk`, `guard`)
+agents/<name>.md                      roles: one neutral format, rendered for Claude, Codex, agy (lib/agent-roles.nix)
+tiers.toml                            tier -> model per harness for roles; a zone may override entries
 capabilities.toml                     where each harness reads each kind
 agents.base.toml                      shared third-party declarations (pinned in each zone's agents.lock)
 scripts/lint.sh                       skill lint, run by every zone's CI

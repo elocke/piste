@@ -51,9 +51,12 @@ let
     if hits == [ ] then null else lib.head (lib.head hits);
 
   trim = s: lib.strings.trim s;
+
+  roles = import ./agent-roles.nix { inherit lib splitFrontmatter; };
 in
 rec {
   inherit splitFrontmatter;
+  inherit (roles) tierNames;
 
   # The harnesses piste agents can target: the one list `resolve` checks a
   # host's targets against. A new harness is added here, in capabilities.toml
@@ -708,7 +711,10 @@ rec {
             ) (p.${kind} or [ ]);
         in
         {
-          links = skillEntries ++ fileEntries "agents" ++ fileEntries "commands";
+          links = skillEntries ++ fileEntries "commands";
+          # Agents resolve by name across the sources (an overlay's role of an
+          # engine role's name wins); see `agentsOut` below.
+          agents = map (n: { name = n; harnesses = hs; }) (p.agents or [ ]);
           # Declared but not locked yet: reported, not deployed.
           deferred = lib.filter (n: !(owned ? ${n}) && !(locked ? ${n})) (p.skills or [ ]);
           instructions = p.instructions or [ ];
@@ -717,6 +723,76 @@ rec {
         };
 
       parts = map perPreset resolved;
+
+      # Agents: name -> the harnesses its presets reach, then the source that
+      # has agents/<name>.md. One source: it. Several: the one of the host's
+      # zone replaces the shared one, with a warning; two of the zone is an
+      # error. A role (the neutral format, lib/agent-roles.nix) renders per
+      # harness; a Claude-shaped agent links as authored, Claude only.
+      agentHarnesses = lib.foldl' (
+        acc: a: acc // { ${a.name} = lib.unique ((acc.${a.name} or [ ]) ++ a.harnesses); }
+      ) { } (lib.concatMap (x: x.agents) parts);
+      findAgent =
+        n:
+        let
+          hits = lib.filter (s: pathExists (s.store + "/agents/${n}.md")) sources;
+          own = lib.filter (s: s.zone != "shared") hits;
+          pick =
+            if hits == [ ] then
+              throw "piste.agents: a preset names agents/'${n}', absent from every source"
+            else if lib.length hits == 1 then
+              lib.head hits
+            else if lib.length own == 1 then
+              lib.head own
+            else
+              throw "piste.agents: agents/${n}.md is in more than one source (${lib.concatMapStringsSep ", " (s: s.name) hits}); one ${zone} source may replace a shared one";
+          text = readFile (pick.store + "/agents/${n}.md");
+        in
+        {
+          name = n;
+          src = pick;
+          harnesses = agentHarnesses.${n};
+          isRole = roles.isRole text;
+          role = roles.parse { source = pick.name; name = n; inherit text; };
+          warning = lib.optional (lib.length hits > 1)
+            "piste.agents: role '${n}' from ${pick.name} replaces the one in ${lib.concatMapStringsSep ", " (s: s.name) (lib.remove pick hits)}";
+        };
+      agentsFound = map findAgent (lib.sort (a: b: a < b) (attrNames agentHarnesses));
+      roleAgents = lib.filter (a: a.isRole) agentsFound;
+      legacyLinks = lib.concatMap (
+        a:
+        map (
+          h:
+          if h != "claude" then
+            throw "piste.agents: agents/${a.name}.md (${a.src.name}) is a Claude-shaped agent (no writes/tier), which renders for claude only, not ${h}; write it as a role (lib/agent-roles.nix)"
+          else
+            {
+              kind = "agents";
+              name = a.name;
+              harness = h;
+              repo = a.src.name;
+              rel = "agents/${a.name}.md";
+              target = lib.replaceStrings [ "{name}" ] [ a.name ] (capFor h "agents").path;
+            }
+        ) a.harnesses
+      ) (lib.filter (a: !a.isRole) agentsFound);
+      tierTable = roles.tiers { inherit sources zone; };
+      roleFiles = lib.concatMap (
+        a:
+        lib.concatMap (
+          h:
+          map (f: f // { harness = h; name = a.name; repo = a.src.name; }) (
+            roles.render {
+              role = a.role;
+              harness = h;
+              inherit tierTable;
+              caps = capabilities;
+            }
+          )
+        ) (lib.sort (x: y: x < y) a.harnesses)
+      ) roleAgents;
+      roleWarnings = lib.concatMap (a: a.warning) agentsFound;
+      guardedOn = h: lib.any (a: a.role.guard != "none" && !a.role.paseo-only && lib.elem h a.harnesses) roleAgents;
 
       # The same artifact from two presets is fine (dedupe); two different
       # sources for one target path is not.
@@ -727,7 +803,7 @@ rec {
             throw "piste.agents: two presets map different artifacts to ${e.target}"
           else
             acc // { ${e.target} = e; }
-        ) { } (lib.concatMap (x: x.links) parts)
+        ) { } (lib.concatMap (x: x.links) parts ++ legacyLinks)
       );
 
       # Instruction fragments resolve by name across all sources (unique).
@@ -783,6 +859,27 @@ rec {
         hooks = resolveHooks {
           inherit sources capFor;
           selected = lib.concatMap (x: x.hooks) parts;
+        };
+        roles = {
+          files = lib.sort (a: b: a.target < b.target) roleFiles;
+          warnings = roleWarnings;
+          # The role guard's wrappers: role-guard for a Claude or agy role
+          # that has one, agy-adapter for an agy one.
+          guard = {
+            claude = guardedOn "claude";
+            antigravity = guardedOn "antigravity";
+            source = (lib.head capabilitySources).name;
+            script = roles.guardScript;
+            bin = roles.guardBin;
+          };
+          # Every selected role, paseo-only ones included, for Paseo's
+          # profile generator (written to ~/.config/piste-agents/roles.json).
+          export = {
+            version = 1;
+            roles = map (a: roles.export a.role) roleAgents;
+            tiers = tierTable;
+            warnings = roleWarnings;
+          };
         };
       };
 

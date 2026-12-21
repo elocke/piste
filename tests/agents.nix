@@ -60,6 +60,19 @@ let
     zone = "personal";
   };
 
+  # Roles: a host that targets all three harnesses, with the shared fixture
+  # roles and the personal zone's replacement builder and tiers.toml.
+  rolesHost = targets: agents.resolve {
+    sources = [ shared personal ];
+    presets = [ "roles" ];
+    inherit targets;
+    zone = "personal";
+  };
+  allRoles = rolesHost [ "claude" "codex" "antigravity" ];
+  badtier = src "badtier" "personal";
+  legacy = src "legacy" "personal";
+  targetsOf = r: map (f: f.target) r.roles.files;
+
   # Does evaluating `x` fully throw? (tryEval catches `throw`.)
   throws = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
 in
@@ -80,6 +93,11 @@ in
       instructions = map (i: { inherit (i) harness target fragments; }) agyHost.instructions;
     };
     agyBlock = (lib.head (lib.filter (i: i.harness == "antigravity") agyHost.instructions)).block;
+    # Every file the roles render, at its $HOME-relative path, and the export.
+    roles = {
+      files = map (f: { inherit (f) target content; }) allRoles.roles.files;
+      export = allRoles.roles.export;
+    };
   };
 
   # Each must be true.
@@ -253,6 +271,68 @@ in
     # agy-adapter handles preToolUse only, and an unmapped tool is named.
     hooksAgyStop = throws (hookHost [ "hooks-agystop" ] [ "antigravity" ]).hooks;
     hooksAgyBadMatcher = throws (hookHost [ "hooks-agybadmatcher" ] [ "antigravity" ]).hooks.entries;
+    # Roles. A host without agy gets no agy file; one with Claude only, only
+    # Claude's.
+    rolesNoAgyWithoutTarget =
+      lib.all (f: f.harness != "antigravity") (rolesHost [ "claude" "codex" ]).roles.files
+      && lib.all (f: f.harness == "claude") (rolesHost [ "claude" ]).roles.files
+      && (rolesHost [ "claude" "codex" ]).roles.files != [ ];
+    # A paseo-only role renders nothing native, and is in the export.
+    rolesPaseoOnly =
+      lib.all (f: f.name != "coord") allRoles.roles.files
+      && lib.any (r: r.name == "coord" && r.paseo-only) allRoles.roles.export.roles;
+    # The overlay's role of an engine role's name wins, with a warning.
+    rolesOverlayWins =
+      lib.any (f: f.name == "builder" && lib.hasInfix "You build exactly one task." f.content) allRoles.roles.files
+      && !(lib.any (f: lib.hasInfix "Engine builder body." f.content) allRoles.roles.files)
+      && allRoles.roles.warnings == [ "piste.agents: role 'builder' from personal replaces the one in shared" ];
+    # Two zone sources with the same role: no winner, an error.
+    rolesTwoOverlays = throws (agents.resolve {
+      sources = [ shared personal (src "personal" "personal" // { name = "personal2"; }) ];
+      presets = [ "roles" ];
+      targets = [ "claude" ];
+      zone = "personal";
+    }).roles.files;
+    # A tier that is not in the table fails, naming it.
+    rolesUnknownTier =
+      let
+        r = builtins.tryEval (builtins.deepSeq (agents.resolve {
+          sources = [ shared badtier ];
+          presets = [ "badtier" ];
+          targets = [ "claude" ];
+          zone = "personal";
+        }).roles.files null);
+      in
+      !r.success;
+    # A Claude-shaped agent (no writes/tier) still links as authored, Claude
+    # only; routing it to Codex is an error.
+    legacyAgentLinks =
+      let
+        r = agents.resolve { sources = [ shared legacy ]; presets = [ "legacy" ]; targets = [ "claude" ]; zone = "personal"; };
+      in
+      r.links == [ { harness = "claude"; kind = "agents"; name = "old"; rel = "agents/old.md"; repo = "legacy"; target = ".claude/agents/old.md"; } ]
+      && r.roles.files == [ ];
+    # The engine's own roles render for all three harnesses through the real
+    # capabilities.toml and tiers.toml (no zone table): Claude keeps sonnet for
+    # the implementer and opus + high effort for the adversarial reviewer.
+    engineRoles =
+      let
+        engine = { name = "piste-agents"; zone = "shared"; store = ../agents; workdir = "/x"; capabilities = true; };
+        r = agents.resolve { sources = [ engine ]; presets = [ "subagents" ]; targets = [ "claude" "codex" "antigravity" ]; zone = "personal"; };
+        file = t: (lib.findFirst (f: f.target == t) (throw "no ${t}") r.roles.files).content;
+        impl = file ".claude/agents/implementer.md";
+        adv = file ".claude/agents/adversarial-reviewer.md";
+      in
+      lib.hasInfix "\nmodel: sonnet\n" impl
+      && lib.hasInfix "role-guard\\\" writer implementer" impl
+      && !(lib.hasInfix "disallowedTools" impl)
+      && lib.hasInfix "\nmodel: opus\n" adv
+      && lib.hasInfix "\neffort: high\n" adv
+      && lib.hasInfix "disallowedTools: \"Write, Edit, NotebookEdit\"" adv
+      && lib.hasInfix "role-guard\\\" read-only adversarial-reviewer" adv
+      && lib.hasInfix "sandbox_mode = \"read-only\"" (file ".codex/adversarial-reviewer.config.toml")
+      && lib.hasInfix "hooks: [./hooks.json]" (file ".gemini/config/agents/implementer/agent.md")
+      && r.roles.warnings == [ ];
     # Missing preset.
     unknownPreset = throws (agents.resolve {
       sources = [ shared ];

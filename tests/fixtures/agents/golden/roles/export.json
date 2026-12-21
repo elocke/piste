@@ -1,0 +1,90 @@
+{
+  "roles": [
+    {
+      "body": "You build exactly one task.",
+      "default-provider": "claude",
+      "description": "Builds one task in a worktree; never pushes.",
+      "guard": "writer",
+      "name": "builder",
+      "paseo-only": false,
+      "source": "personal",
+      "tier": "medium",
+      "writes": true
+    },
+    {
+      "body": "You coordinate.",
+      "default-provider": "claude",
+      "description": "Coordinates other roles (Paseo only).",
+      "guard": "none",
+      "name": "coord",
+      "paseo-only": true,
+      "source": "shared",
+      "tier": "max",
+      "writes": true
+    },
+    {
+      "body": "You may push.",
+      "default-provider": "claude",
+      "description": "A writer without the role guard.",
+      "guard": "none",
+      "name": "free",
+      "paseo-only": false,
+      "source": "shared",
+      "tier": "light",
+      "writes": true
+    },
+    {
+      "body": "You review. Never change files.\nReport findings, most severe first.",
+      "default-provider": "codex",
+      "description": "Reviews a change: read-only, findings with evidence.",
+      "guard": "read-only",
+      "name": "reviewer",
+      "paseo-only": false,
+      "source": "shared",
+      "tier": "heavy",
+      "writes": false
+    }
+  ],
+  "tiers": {
+    "heavy": {
+      "antigravity": {
+        "agent-model": "pro",
+        "model": "gemini-4-neon-high"
+      },
+      "claude": {
+        "model": "claude-opus-5-5"
+      },
+      "codex": {
+        "effort": "high",
+        "model": "gpt-6.3-astra"
+      }
+    },
+    "light": {
+      "claude": {
+        "model": "haiku"
+      }
+    },
+    "max": {
+      "claude": {
+        "model": "opus"
+      }
+    },
+    "medium": {
+      "antigravity": {
+        "agent-model": "flash",
+        "model": "gemini-4-carbon-medium"
+      },
+      "claude": {
+        "model": "sonnet"
+      },
+      "codex": {
+        "effort": "medium",
+        "model": "gpt-6.2-sol"
+      }
+    }
+  },
+  "version": 1,
+  "warnings": [
+    "piste.agents: role 'builder' from personal replaces the one in shared"
+  ]
+}

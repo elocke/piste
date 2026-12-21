@@ -1,5 +1,9 @@
-"""Tests for the inline Bash guard hooks in agents/agents/*.md frontmatter
-(implementer). The guards are accident guards (denylists), not boundaries.
+"""Tests for agents/hooks/role-guard.sh, the role-level guard every rendered
+role carries (agents/agents/*.md): `writer` for a role that writes (the
+implementer's block list: push, PR actions, deploys, switches), `read-only` for
+one that doesn't (the common write forms). Accident guards (denylists), not
+boundaries. Claude runs the script as the agent's PreToolUse Bash hook; agy runs
+it through agy-adapter.py (the role's own hooks.json).
 Run: python3 -m unittest discover -s tests/agents -p 'test_subagent_guards.py'"""
 
 import json
@@ -9,22 +13,28 @@ import shutil
 import subprocess
 import unittest
 
-AGENTS = pathlib.Path(__file__).resolve().parents[2] / "agents" / "agents"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+AGENTS = ROOT / "agents" / "agents"
+GUARD = ROOT / "agents" / "hooks" / "role-guard.sh"
+# The guard kind each engine role gets (writes: true -> writer).
+KIND = {"adversarial-reviewer": "read-only", "implementer": "writer"}
 
 
-def guard(name):
-    """The single-quoted `command:` of the agent's Bash hook, YAML-unescaped."""
-    front = (AGENTS / f"{name}.md").read_text().split("---", 2)[1]
-    m = re.search(r"^\s*command: '(.*)'\s*$", front, re.M)
-    assert m, f"{name}: no single-quoted hook command"
-    return m.group(1).replace("''", "'")
+def run_guard(name, cmd):
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+    return subprocess.run(["bash", str(GUARD), KIND[name], name], input=event, capture_output=True, text=True)
 
 
 def blocked(name, cmd):
-    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
-    r = subprocess.run(["sh", "-c", guard(name)], input=event, capture_output=True, text=True)
-    assert r.returncode in (0, 2), f"{name}: exit {r.returncode}: {r.stderr}"
-    return r.returncode == 2
+    """A deny is Claude's JSON answer on stdout, exit 0 (agy-adapter reads the same)."""
+    r = run_guard(name, cmd)
+    assert r.returncode == 0, f"{name}: exit {r.returncode}: {r.stderr}"
+    if not r.stdout.strip():
+        return False
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "deny", out
+    assert name in out["permissionDecisionReason"], out
+    return True
 
 
 CASES = {
@@ -100,6 +110,8 @@ class Frontmatter(unittest.TestCase):
             with self.subTest(agent=path.stem):
                 self.assertRegex(front, rf"(?m)^name: {re.escape(path.stem)}$")
                 self.assertRegex(front, r"(?m)^description: \S")
+                self.assertRegex(front, r"(?m)^writes: (true|false)$")
+                self.assertRegex(front, r"(?m)^tier: (max|heavy|medium|light)$")
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq not installed")
@@ -112,6 +124,17 @@ class Guards(unittest.TestCase):
             for cmd in deny:
                 with self.subTest(agent=name, deny=cmd):
                     self.assertTrue(blocked(name, cmd))
+
+    def test_not_a_bash_event_is_no_opinion(self):
+        for raw in ("", "not json", json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})):
+            r = subprocess.run(["bash", str(GUARD), "writer", "x"], input=raw, capture_output=True, text=True)
+            with self.subTest(raw=raw):
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
+
+    def test_unknown_kind_is_refused_loudly(self):
+        r = subprocess.run(["bash", str(GUARD), "nope", "x"], input="{}", capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("nope", r.stderr)
 
 
 if __name__ == "__main__":

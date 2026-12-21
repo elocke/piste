@@ -1,0 +1,23 @@
+# The tier table: tier x harness -> model, for roles (agents/agents/*.md,
+# lib/agent-roles.nix). Roles name a tier, never a model. A zone replaces any
+# entry with its own tiers.toml (one per zone), so a new model is one edit.
+#
+#   model        Claude: the agent's model; Codex: the agent's and profile's
+#                model; agy: the launch model (`agy --model`, Paseo)
+#   effort       Claude: the agent's effort; Codex: model_reasoning_effort
+#   agent-model  agy only: the agent file's model, which takes inherit, pro or
+#                flash (agy 1.6.1 drops an agent with any other value)
+#
+# The engine's defaults are Claude's model aliases; Codex and agy inherit the
+# session's model unless the zone says otherwise.
+[max.claude]
+model = "opus"
+
+[heavy.claude]
+model = "opus"
+
+[medium.claude]
+model = "sonnet"
+
+[light.claude]
+model = "haiku"
