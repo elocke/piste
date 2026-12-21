@@ -725,7 +725,8 @@ rec {
       parts = map perPreset resolved;
 
       # Agents: name -> the harnesses its presets reach, then the source that
-      # has agents/<name>.md. One source: it. Several: the one of the host's
+      # has agents/<name>.md under its folder (agents/agents/<name>.md in the
+      # engine or an overlay). One source: it. Several: the one of the host's
       # zone replaces the shared one, with a warning; two of the zone is an
       # error. A role (the neutral format, lib/agent-roles.nix) renders per
       # harness; a Claude-shaped agent links as authored, Claude only.

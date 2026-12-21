@@ -1,4 +1,5 @@
-# Roles: the neutral agent format (agents/<name>.md in a zone source) and its
+# Roles: the neutral agent format (agents/agents/<name>.md in the engine or an
+# overlay, i.e. agents/<name>.md under a zone source's folder) and its
 # renderers for Claude Code, Codex and Antigravity (agy). Pure: the resolver
 # (lib/agents.nix) calls it; nothing here touches $HOME.
 #
@@ -162,7 +163,7 @@ in
 rec {
   inherit tierNames providers guardScript guardBin;
 
-  # Is this agents/<name>.md a role (the neutral format)?
+  # Is this agents/agents/<name>.md a role (the neutral format)?
   isRole =
     text:
     let
