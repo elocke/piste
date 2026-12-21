@@ -39,6 +39,16 @@ defined twice, or a preset naming something that would not deploy.
   `piste agents apply` into the `<!-- piste-agents:begin/end -->` block of
   `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; the rest of each file is
   never touched. `@file` imports are inlined for Codex.
+- **Antigravity (`agy`)** is a third harness, off by default: a host gets it
+  with `piste.agents.targets = [ "claude" "codex" "antigravity" ]` (the default
+  stays claude + codex, so a host that doesn't list it gets nothing for it).
+  Skills reach it through the same `~/.agents/skills/<name>` links Codex uses
+  (agy reads that folder); the composed instructions go into the managed block
+  of `~/.gemini/GEMINI.md`, with imports inlined at build time because agy's
+  import syntax (`@[label](path)`) differs; MCP servers that name
+  `antigravity` are added with `agy mcp add` (see below). Hooks and subagents
+  are not rendered for it yet: a hook that doesn't target it skips it, and
+  routing one there without a capabilities table is an error.
 - **Hooks** are declared in a zone's `hooks.toml` (an event, a tool matcher, a
   script in `hooks/`, the harnesses); a host gets one when a preset lists it
   under `hooks = [ … ]`. The engine has two presets of them, both opt-in:
@@ -206,6 +216,12 @@ bearerEnv = "GATEWAY_TOKEN"            # the token comes from this env var, neve
 harnesses = ["claude-code"]
 hosts = ["jane-mac"]                   # only on these machines
 ```
+
+A server may also name `antigravity` (agy). `piste mcp` then runs
+`agy mcp add` / `agy mcp remove` and reads `~/.gemini/config/mcp_config.json`
+to compare; a manifest that names no antigravity server never mentions agy.
+agy keeps a `${VAR}` in a header or env value as written, and its docs don't
+say it expands it, so check a `bearerEnv` server from agy before relying on it.
 
 ```bash
 piste mcp check                # report missing, drifted and prunable servers; non-zero if any

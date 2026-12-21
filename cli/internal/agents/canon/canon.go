@@ -21,6 +21,7 @@ const (
 	Claude       = "claude"
 	ClaudePlugin = "claude-plugin" // the piste-harness plugin carrier
 	Codex        = "codex"
+	Antigravity  = "antigravity" // agy: user scope only so far (skills, instructions, MCP)
 	Hermes       = "hermes"
 	AgentsMD     = "agentsmd" // .agents/ + AGENTS.md, shared by Codex and others
 )
@@ -28,7 +29,7 @@ const (
 // Harnesses is the one list of the harnesses the engine renders for. A new
 // harness gets its constant above and an entry here (and a table in
 // agents/capabilities.toml, and lib/agents.nix's knownHarnesses).
-var Harnesses = []string{Claude, ClaudePlugin, Codex, Hermes}
+var Harnesses = []string{Claude, ClaudePlugin, Codex, Antigravity, Hermes}
 
 // UnknownHarness is the error for a harness name not in Harnesses.
 func UnknownHarness(what, harness string) error {

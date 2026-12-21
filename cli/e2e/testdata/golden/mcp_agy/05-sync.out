@@ -1,0 +1,9 @@
+claude-code: nothing to change (0 managed servers)
+codex: added gw
+antigravity: gw drifted (url, headers differ); re-adding
+antigravity: elsewhere is declared, but not for antigravity on this host; `piste mcp sync --prune` removes it
+antigravity: old is retired in the manifest; `piste mcp sync --prune` removes it
+antigravity: added tool
+antigravity: removed drifted gw
+antigravity: re-added gw
+antigravity: undeclared, left alone: mine. Declare it, add it to `retired`, or remove it by hand.

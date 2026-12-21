@@ -2,7 +2,11 @@
 # Names resolve against this zone (piste/agents) plus agents.base.toml;
 # a zone preset (in your overlay's agents/presets/) adds to it.
 # Deployed by the piste.agents module (modules/programs/agents.nix).
-targets = ["claude", "codex"]
+#
+# Antigravity (agy) is in the list but stays off unless a host's targets name it
+# (piste.agents.targets defaults to claude + codex): its skills share
+# ~/.agents/skills with Codex, its instructions go to ~/.gemini/GEMINI.md.
+targets = ["claude", "codex", "antigravity"]
 
 # Owned skills only: base reaches every zone, and a zone whose policy is
 # unlisted = "deny" (its agents/agents.toml) refuses unapproved third-party

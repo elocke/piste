@@ -58,7 +58,7 @@ rec {
   # The harnesses piste agents can target: the one list `resolve` checks a
   # host's targets against. A new harness is added here, in capabilities.toml
   # and in the Go canon constants (cli/internal/agents/canon).
-  knownHarnesses = [ "claude" "codex" ];
+  knownHarnesses = [ "claude" "codex" "antigravity" ];
 
   # name -> "skills/<category>/<name>" for every owned skill in a source.
   ownedSkills =
