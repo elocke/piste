@@ -20,6 +20,9 @@ changes in with it isn't released.
 
 ## Unreleased
 
+## v0.3.1 (2026-12-21)
+- Inputs updated (flake.lock).
+
 ## v0.3.0 (2026-12-20)
 - Gemini CLI is replaced by its successor, the Google Antigravity CLI (`agy`, 1.6.1), in the default package set; Google is retiring Gemini CLI. The `gemini-cli-nix` input is gone.
 - Inputs updated (flake.lock): codex 0.179.0, claude-code 2.1.353, home-manager, nix-darwin and the rest. nixpkgs stays where v0.2.0 had it: on the next revision fresh-editor 0.5.11 fails its own tests.
