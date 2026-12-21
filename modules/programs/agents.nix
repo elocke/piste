@@ -48,6 +48,26 @@ let
   # One rendered role file; the name keeps the harness and the file's name.
   roleFile = f: pkgs.writeText "piste-role-${f.harness}-${f.name}-${baseNameOf f.target}" f.content;
 
+  # Rendered role files that name a `dir` (agy's agent.md and the hooks.json
+  # it points at) are copied into one store directory and linked as a whole,
+  # so a path relative to the agent file finds its sibling whether agy
+  # resolves it through the link or through the store path.
+  roleLinkUnits =
+    let
+      loose = lib.filter (f: !(f ? dir)) resolved.roles.files;
+      byDir = lib.groupBy (f: f.dir) (lib.filter (f: f ? dir) resolved.roles.files);
+      dirUnit = dir: fs: let f = lib.head fs; in {
+        target = dir;
+        inherit (f) harness name repo;
+        source = pkgs.runCommand "piste-role-${f.harness}-${f.name}" { } ''
+          mkdir $out
+          ${lib.concatMapStrings (x: "cp ${roleFile x} $out/${baseNameOf x.target}\n") fs}
+        '';
+      };
+    in
+    map (f: { inherit (f) target harness name repo; source = roleFile f; }) loose
+    ++ lib.mapAttrsToList dirUnit byDir;
+
   # Every selected role, for Paseo's profile generator: name, description,
   # writes, tier, default-provider, paseo-only, guard, body, source, and the
   # tier table (docs/agents-and-mcp.md, "Roles").
@@ -62,13 +82,14 @@ let
       source = linkSource e;
       store = e ? fetch;
     }) resolved.links
-    # Rendered roles (lib/agent-roles.nix): whole files in the store.
-    ++ map (f: {
-      inherit (f) target harness name repo;
+    # Rendered roles (lib/agent-roles.nix): whole files, or an agy role's
+    # directory, in the store.
+    ++ map (u: {
+      inherit (u) target harness name repo;
       kind = "agents";
-      source = "${roleFile f}";
+      source = "${u.source}";
       store = true;
-    }) resolved.roles.files;
+    }) roleLinkUnits;
     instructions = map (i: {
       inherit (i) target harness fragments;
       block = "${blockFile i}";

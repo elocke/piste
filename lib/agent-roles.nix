@@ -320,9 +320,16 @@ rec {
       let
         agentFile = at caps.antigravity.agents.path;
         hooksFile = at caps.antigravity.agents.hooks;
+        # Both files go in one store directory, linked whole (dir): agy reads
+        # the agent's `./hooks.json` relative to the agent file, and through
+        # per-file links into the store that would depend on agy not
+        # resolving the link first (agy 1.6.1 doesn't; the layout holds
+        # either way).
+        dir = dirOf agentFile;
       in
       [
         {
+          inherit dir;
           target = agentFile;
           content = markdown (
             overlayKvs (
@@ -339,6 +346,7 @@ rec {
         }
       ]
       ++ lib.optional guarded {
+        inherit dir;
         target = hooksFile;
         # agy's hooks file, keyed by hook name; the guard runs through
         # agy-adapter.py, like the global hooks. agy fails open on a hook error.

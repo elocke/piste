@@ -2454,6 +2454,7 @@
           "piste github" "piste clean" "sops" "darwin-rebuild" "home-manager switch" "sudo" "git push"
         ];
         deny = settings.permissions.deny;
+        agyRoleDir = n: (agentHome [ { piste.agents = { enable = true; zone = "personal"; presets = [ "base" "subagents" ]; targets = [ "claude" "codex" "antigravity" ]; }; } ]).config.home.file.".gemini/config/agents/${n}".source;
         subs = [ "switch" "rollback" "update" "host" "adopt" "secrets" "github" "clean" ];
         # A non-rtk preset that lists the rtk-rewrite hook still gets rtk on PATH.
         viaHook = (agentHome [ {
@@ -2515,8 +2516,10 @@
             ".claude/agents/implementer.md" ".claude/agents/adversarial-reviewer.md"
             ".codex/agents/implementer.toml" ".codex/implementer.config.toml"
             ".codex/agents/adversarial-reviewer.toml" ".codex/adversarial-reviewer.config.toml"
-            ".gemini/config/agents/implementer/agent.md" ".gemini/config/agents/implementer/hooks.json"
-            ".gemini/config/agents/adversarial-reviewer/agent.md" ".gemini/config/agents/adversarial-reviewer/hooks.json"
+            # agy: each role is one store directory (agent.md + hooks.json),
+            # linked whole, so its `./hooks.json` resolves next to agent.md
+            # through the link and through the store path alike.
+            ".gemini/config/agents/implementer" ".gemini/config/agents/adversarial-reviewer"
           ];
           export = all3.config.piste.agents.resolved.roles.export;
         in
@@ -2524,6 +2527,7 @@
         && lib.all (f: lib.elem f (files work)) [ ".codex/agents/implementer.toml" ".claude/agents/implementer.md" (bin "role-guard") ]
         && !(lib.any (f: lib.hasPrefix ".gemini/config/agents" f) (files work)) && !(lib.elem (bin "agy-adapter") (files work))
         && !(lib.any (f: lib.elem f (files none)) (roleFiles ++ [ (bin "role-guard") ".config/piste-agents/roles.json" ]))
+        && !(lib.any (f: lib.hasPrefix ".gemini/config/agents/implementer/" f) (files all3))
         && map (r: r.name) export.roles == [ "adversarial-reviewer" "implementer" ]
         && all3.config.warnings == [ ]
       ) "agents-shared-presets: the subagents preset's roles, role guard or export are missing, or reach a host that doesn't select them";
@@ -2534,7 +2538,14 @@
         "agents-shared-presets: the deny list misses a reworded piste or home-manager switch";
       assert lib.assertMsg (lib.all (r: lib.hasPrefix "Bash(" r) deny && !(lib.elem "Bash(git commit *)" deny))
         "agents-shared-presets: the deny list has a non-Bash rule, or denies git commit";
-      pkgs.runCommand "check-agents-shared-presets" { } "touch $out";
+      pkgs.runCommand "check-agents-shared-presets" { } ''
+        # An agy role's directory holds its agent file and the hooks.json it names.
+        for d in ${lib.concatMapStringsSep " " (n: "${agyRoleDir n}") [ "implementer" "adversarial-reviewer" ]}; do
+          test -f "$d/agent.md" && test -f "$d/hooks.json" || { echo "agents-shared-presets: $d lacks agent.md or hooks.json"; exit 1; }
+          grep -qx 'hooks: \[./hooks.json\]' "$d/agent.md" || { echo "agents-shared-presets: $d/agent.md does not name ./hooks.json"; exit 1; }
+        done
+        touch $out
+      '';
 
     checks.flake-structure = pkgs.runCommand "check-flake-structure" { } ''
       test -d ${../../modules} || (echo "missing modules/" && exit 1)
