@@ -9,7 +9,9 @@ Codex do. This adapter sits between agy and the shared hook scripts
 
   in   {"toolCall": {"name": "run_command", "args": {"CommandLine": ...}}, "cwd": ...}
        becomes {"tool_name": "Bash", "tool_input": {"command": ...}, "cwd": ...}
-       (file tools: Read / Edit / Write with file_path; grep_search: Grep).
+       (file tools: Read / Edit / Write with file_path; grep_search: Grep,
+       once per glob of its Includes list). run_command's own Cwd, when it
+       has one, is the cwd the hook sees; else the session's.
        Any other tool is no opinion; the hook is not run.
   out  a Claude "deny" (hookSpecificOutput.permissionDecision) becomes
        {"decision": "deny", "reason": ...}; "ask" likewise. A rewrite
@@ -52,27 +54,40 @@ def note(msg):
 
 
 def to_claude(event):
-    """The Claude-shaped event for an agy PreToolUse event, or None."""
+    """The Claude-shaped events for an agy PreToolUse event ([] for none).
+
+    Usually one. grep_search's Includes is a list of globs, and the guard
+    reads one glob: each becomes its own event, so a ".env" anywhere in the
+    list is seen."""
     call = event.get("toolCall")
     if not isinstance(call, dict):
-        return None
+        return []
     spec = TOOLS.get(call.get("name"))
     args = call.get("args")
     if spec is None or not isinstance(args, dict):
-        return None
+        return []
     tool, keys = spec
     tool_input = {}
+    many = None
     for out_key, in_keys in keys.items():
         for k in in_keys:
-            if isinstance(args.get(k), str):
-                tool_input[out_key] = args[k]
+            v = args.get(k)
+            if isinstance(v, str):
+                tool_input[out_key] = v
+                break
+            if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+                many = (out_key, v)
                 break
     if tool == "Bash" and "command" not in tool_input:
-        return None
-    out = {"tool_name": tool, "tool_input": tool_input}
-    if isinstance(event.get("cwd"), str):
-        out["cwd"] = event["cwd"]
-    return out
+        return []
+    cwd = args.get("Cwd") if tool == "Bash" and isinstance(args.get("Cwd"), str) and args["Cwd"] else event.get("cwd")
+    base = {"tool_name": tool, "tool_input": tool_input}
+    if isinstance(cwd, str):
+        base["cwd"] = cwd
+    if many is None:
+        return [base]
+    key, values = many
+    return [dict(base, tool_input=dict(tool_input, **{key: v})) for v in values]
 
 
 def to_agy(answer, claude):
@@ -125,8 +140,17 @@ def main():
         note("stdin is not JSON; no opinion")
         print("{}")
         return 0
-    claude = to_claude(event) if isinstance(event, dict) else None
-    result = {} if claude is None else to_agy(run(child, claude), claude)
+    # One answer for all the events: the first deny, else the first ask, else
+    # the last answer (a rewrite comes only from run_command, a single event).
+    result, asked = {}, None
+    for claude in to_claude(event) if isinstance(event, dict) else []:
+        result = to_agy(run(child, claude), claude)
+        if result.get("decision") == "deny":
+            break
+        if result.get("decision") == "ask" and asked is None:
+            asked = result
+    if result.get("decision") != "deny" and asked is not None:
+        result = asked
     print(json.dumps(result))
     return 0
 
