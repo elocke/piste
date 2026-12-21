@@ -416,6 +416,42 @@ rec {
   hookBinDir = ".local/share/piste-agents/hooks/bin";
   hookCommand = script: "\"$HOME/${hookBinDir}/${hookBinName script}\"";
 
+  # agy (Antigravity CLI) names its tools differently and answers in its own
+  # shape, so its hooks run through agents/hooks/agy-adapter.py, which wraps the
+  # same scripts. The adapter has its own wrapper, installed beside the others.
+  agyAdapterBin = "agy-adapter";
+  agyAdapterScript = "agy-adapter.py";
+  agyCommand = script: "\"$HOME/${hookBinDir}/${agyAdapterBin}\" ${hookCommand script}";
+  # A hook's Claude tool-name matcher -> agy tool names (agy's file tools are
+  # named differently from build to build, so each Claude tool lists them all;
+  # agents/hooks/agy-adapter.py maps the same names back). NotebookEdit has no
+  # agy tool. A matcher with no agy tool at all is null: the hook is not
+  # rendered for agy. An empty matcher (all tools) stays empty.
+  agyTools = {
+    Bash = [ "run_command" ];
+    Read = [ "read_file" "view_file" ];
+    Grep = [ "grep_search" ];
+    Edit = [ "edit_file" "replace_file_content" ];
+    Write = [ "write_file" "write_to_file" "create_file" ];
+    MultiEdit = [ "multi_replace_file_content" ];
+    NotebookEdit = [ ];
+  };
+  agyMatcher =
+    name: matcher:
+    if matcher == "" then
+      ""
+    else
+      let
+        names = lib.unique (
+          lib.concatMap (
+            t:
+            agyTools.${t}
+              or (throw "piste.agents: hook '${name}': matcher '${matcher}' names '${t}', which has no agy tool mapping; known: ${lib.concatStringsSep ", " (attrNames agyTools)}")
+          ) (lib.splitString "|" matcher)
+        );
+      in
+      if names == [ ] then null else lib.concatStringsSep "|" names;
+
   # Hook declarations ([[hook]] in <source>/hooks.toml) by name, across all
   # sources; a name defined twice is an error.
   hookDecls =
@@ -481,6 +517,8 @@ rec {
               or (throw "piste.agents: a preset names hook '${name}', which no hooks.toml declares");
           hs = lib.intersectLists (h.targets or [ "claude" "codex" ]) merged.${name};
         in
+        assert lib.assertMsg (!(lib.elem "antigravity" hs) || h.event == "preToolUse")
+          "piste.agents: hook '${name}' (${h.event}) targets antigravity, but agy-adapter handles preToolUse hooks only";
         builtins.deepSeq (map (x: capFor x "hooks") hs) {
           inherit name hs;
           inherit (h) event matcher script source rel;
@@ -488,15 +526,19 @@ rec {
           eventName = hookEvents.${h.event};
           bin = hookBinName h.script;
           command = hookCommand h.script;
+          # null: no agy tool for the matcher, so nothing is rendered for agy.
+          agyMatcher = agyMatcher name h.matcher;
+          agyCommand = agyCommand h.script;
         };
       entries = lib.filter (e: e.hs != [ ]) (map entry (lib.sort (a: b: a < b) (attrNames merged)));
     in
     {
       entries = map (e: removeAttrs e [ "hs" ] // { harnesses = e.hs; }) entries;
       replaces = if entries == [ ] then { claude_plugins = [ ]; hook_commands = [ ]; } else decls.replaces;
-      inherit hookBinDir;
-      # Lazy: only read when a hook reaches Codex.
+      inherit hookBinDir agyAdapterBin agyAdapterScript;
+      # Lazy: only read when a hook reaches Codex or agy.
       codexTarget = (capFor "codex" "hooks").path;
+      antigravityTarget = (capFor "antigravity" "hooks").path;
     };
 
   # Everything the host gets. `sources` is a list of
