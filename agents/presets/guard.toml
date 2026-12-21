@@ -4,6 +4,7 @@
 # no dotenv reads, no whole-tree `git add`, no commit that gitleaks flags, no
 # `rm` of what git can't restore, no discarding uncommitted work, no edits to a
 # main checkout listed in ~/.config/piste/protected-checkouts (Claude and agy).
+# NotebookEdit has no agy tool, so agy's edit guard covers the other edit tools.
 # Opt-in, so a host lists it explicitly. Needs
 # `piste agents sync --user` after the switch to install the Claude carrier and trust
 # the Codex entries. The rtk rewrite is the separate `rtk` preset.

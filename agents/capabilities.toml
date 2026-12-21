@@ -49,7 +49,7 @@ path = ".gemini/GEMINI.md"
 type = "composed"
 inline_imports = true
 
-# Roles (agents/<name>.md in the neutral format, lib/agent-roles.nix) render
+# Roles (<zone folder>/agents/<name>.md, i.e. agents/agents/<name>.md in the engine, in the neutral format, lib/agent-roles.nix) render
 # to a Claude agent (claude.agents), a Codex subagent and a Codex profile for
 # `codex --profile <name>` (codex.agents, codex.profiles), and an agy custom
 # agent in its own folder, with the role guard's hooks.json beside it
