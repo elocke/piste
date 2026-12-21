@@ -1,15 +1,14 @@
 # piste
 
-Instructions for coding agents working on piste, this repository. Codex reads this file;
+Instructions for coding agents on piste. Codex reads this file;
 Claude Code reads it through `CLAUDE.md`. Keep it under 20,000 characters (some harnesses
-cap a context file there). The repository is public: nothing private goes in it (see
+cap context files). The repository is public: nothing private goes in it (see
 "Nothing private").
 
 piste is a Nix engine and a Go CLI. The engine is a library of composable nix-darwin and
 home-manager modules (roles, package categories, a starter overlay) with no host
-definitions. A person's machines live in their own overlay, a git repository cloned into
-`overlays/<name>/` of their checkout. The CLI, `piste`, builds and switches an overlay
-against the checkout around it.
+definitions. A person's machines live in their own overlay, a git repository in `overlays/<name>/`.
+The CLI, `piste`, builds and switches an overlay against the checkout.
 
 ## Helping someone with their machines
 
@@ -18,7 +17,7 @@ setting), this is for you. This checkout is the engine; their settings are in
 `overlays/<name>/`.
 
 - Edit the overlay, not the engine. What's on every machine is in `home.nix`; one machine's
-  is in `hosts/<host>.nix`. Skill `piste-config` shows where each kind of change goes.
+  is in `hosts/<host>.nix`. `piste-config` skill shows where each change goes.
 - `git add -N` a new file, then check with `PISTE_AI=none piste fix` (or `piste build`).
 - Never run `piste switch`, `update`, `pkgs update`, `host`, `adopt`, `secrets`, `github`
   or `clean`, nor `git push`, `sudo` or `brew install` / `npm install -g`. The person runs those.
@@ -46,7 +45,7 @@ piste update            # Move the checkout and the overlay's engine pin to the 
 piste pkgs              # What's out of date, by owner (read-only)
 piste pkgs update       # Release, inputs, build, switch, then pnpm and brew upgrades
 piste drift             # Packages installed outside Nix
-PISTE_AI=none piste fix # Rerun a failed build (the piste-fix skill); plain piste fix starts an AI on it
+PISTE_AI=none piste fix # Rerun a failed build (piste-fix skill); plain fix starts an AI
 piste claude            # Claude Code at the checkout root, overlays added
 piste setup [<url>]     # Guided onboarding: prerequisites, checkout, overlay, first switch
 piste init [name]       # A new overlay in overlays/<name>/ from templates/default
@@ -242,14 +241,13 @@ For a person's own machines, the overlay (`piste-config` has the details):
 | Shell alias, git or SSH setting | `programs.zsh.shellAliases`, `programs.git.settings`, `programs.ssh.settings` in `home.nix` |
 | macOS system setting            | `system.defaults.*` in the Mac's host file             |
 
-In the engine, for something every piste user should get (a tool only one person wants
-goes in their overlay):
+In the engine, for what every piste user should get (one person's tool goes in their overlay):
 
 | Want to add...              | Edit this file                              |
 |-----------------------------|---------------------------------------------|
 | CLI tool (Nix package)      | `modules/packages-module.nix` → cliPkgs/devPkgs |
 | CLI tool (Homebrew)         | `modules/packages-module.nix` → allBrews    |
-| GUI app (Homebrew cask)     | `modules/packages-module.nix` → allCasks, if the engine configures it; else a person's `casks.extra`, or `modules/extras/casks.nix` for the extras pack |
+| GUI app (Homebrew cask)     | `modules/packages-module.nix` → allCasks, if the engine configures it; else `casks.extra` or `modules/extras/casks.nix` |
 | Binary from GitHub releases | `pkgs/overlays/NN-name.nix` + `packages-module.nix` |
 | Shell aliases               | `modules/programs/shell.nix` (taste: `modules/extras/shell.nix`) |
 | Git config                  | `modules/programs/git.nix`                  |
@@ -278,13 +276,12 @@ For tools that ship pre-built binaries, use an overlay, not nixpkgs:
 1. Create `pkgs/overlays/NN-name.nix` (and `git add -N` it: builds see tracked files only)
    with `# @overlay-update github:owner/repo` metadata.
 2. Add the package to `modules/packages-module.nix`.
-3. Run `piste update-overlays` to check for new versions and update hashes
-   (`--dry-run` to only check): a hidden maintainer command (not in
-   `piste --help`, not promised) that edits the engine's checkout.
+3. Run `piste update-overlays` (`--dry-run` only checks): a hidden maintainer command, not
+   promised, that edits the engine's checkout with new versions and hashes.
 
-Claude Code and Codex come from the `claude-code-nix` and `codex-cli-nix` flake inputs
+Claude Code and Codex come from the `claude-code-nix` and `codex-cli-nix` inputs
 (`nix flake update`), exported as `piste.overlays.ai`. The Antigravity CLI (`agy`, Gemini
-CLI's successor) is `pkgs/overlays/60-antigravity-cli.nix`, bumped by hand (its header).
+CLI's successor) is `pkgs/overlays/60-antigravity-cli.nix`, bumped by hand (see its header).
 
 ## Key patterns
 
