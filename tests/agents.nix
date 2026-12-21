@@ -75,8 +75,21 @@ let
 
   # Does evaluating `x` fully throw? (tryEval catches `throw`.)
   throws = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
+
+  # A role whose tier no table defines (fixtures/agents/badtier).
+  unknownTier = builtins.deepSeq (agents.resolve {
+    sources = [ shared badtier ];
+    presets = [ "badtier" ];
+    targets = [ "claude" ];
+    zone = "personal";
+  }).roles.files null;
 in
 {
+  # Values that must throw, for a check that reads the message (tryEval
+  # can't): agents-resolver evaluates each with nix-instantiate and greps
+  # its stderr.
+  probes = { inherit unknownTier; };
+
   golden = {
     linkmap = {
       inherit (personalHost) links deferred;
@@ -294,16 +307,8 @@ in
       zone = "personal";
     }).roles.files;
     # A tier that is not in the table fails, naming it.
-    rolesUnknownTier =
-      let
-        r = builtins.tryEval (builtins.deepSeq (agents.resolve {
-          sources = [ shared badtier ];
-          presets = [ "badtier" ];
-          targets = [ "claude" ];
-          zone = "personal";
-        }).roles.files null);
-      in
-      !r.success;
+    # (agents-resolver also checks that the error names the tier: probes.)
+    rolesUnknownTier = !(builtins.tryEval unknownTier).success;
     # A Claude-shaped agent (no writes/tier) still links as authored, Claude
     # only; routing it to Codex is an error.
     legacyAgentLinks =

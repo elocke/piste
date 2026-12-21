@@ -1709,7 +1709,7 @@
         throw "agents-resolver: negative case(s) did not fail as expected: ${lib.concatStringsSep ", " failed}"
       else
         pkgs.runCommand "check-agents-resolver" {
-          nativeBuildInputs = [ pkgs.python3 ];
+          nativeBuildInputs = [ pkgs.python3 pkgs.nix ];
           linkmap = builtins.toJSON t.golden.linkmap;
           profile = builtins.toJSON t.golden.profile;
           claude = t.golden.blocks.claude;
@@ -1722,6 +1722,11 @@
           python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' \
             "$linkmapPath" > linkmap.json
           diff -u ${golden}/linkmap.json linkmap.json
+          # A throw's message, which tryEval can't see: evaluate the probe here.
+          export NIX_STATE_DIR=$TMPDIR/nix-state NIX_LOG_DIR=$TMPDIR/nix-log NIX_CONF_DIR=$TMPDIR HOME=$TMPDIR
+          ! nix-instantiate --eval --strict --readonly-mode -E \
+            'let t = import ${self}/tests/agents.nix { lib = import ${inputs.nixpkgs}/lib; }; in t.probes.unknownTier' 2> tier.err
+          grep -q "unknown tier 'gigantic'" tier.err || { echo "agents-resolver: the unknown-tier error does not name the tier:"; cat tier.err; exit 1; }
           python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), indent=2, sort_keys=True))' \
             "$profilePath" > profile.json
           diff -u ${golden}/profile-lean.json profile.json
