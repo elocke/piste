@@ -1,5 +1,5 @@
-# piste.agents: deploy skills + instructions from the agent zones to
-# Claude Code, Codex and ~/.agents.
+# piste.agents: deploy skills, instructions, hooks and roles from the agent
+# zones to Claude Code, Codex, Antigravity and ~/.agents.
 #
 # Structure (which skills, presets, fragments exist) is read from each
 # source's *store* copy, so evaluation stays pure. Skill links point at the
@@ -45,6 +45,34 @@ let
   blockFile =
     i: pkgs.writeText "piste-agents-${i.harness}-block.md" i.block;
 
+  # One rendered role file; the name keeps the harness and the file's name.
+  roleFile = f: pkgs.writeText "piste-role-${f.harness}-${f.name}-${baseNameOf f.target}" f.content;
+
+  # Rendered role files that name a `dir` (agy's agent.md and the hooks.json
+  # it points at) are copied into one store directory and linked as a whole,
+  # so a path relative to the agent file finds its sibling whether agy
+  # resolves it through the link or through the store path.
+  roleLinkUnits =
+    let
+      loose = lib.filter (f: !(f ? dir)) resolved.roles.files;
+      byDir = lib.groupBy (f: f.dir) (lib.filter (f: f ? dir) resolved.roles.files);
+      dirUnit = dir: fs: let f = lib.head fs; in {
+        target = dir;
+        inherit (f) harness name repo;
+        source = pkgs.runCommand "piste-role-${f.harness}-${f.name}" { } ''
+          mkdir $out
+          ${lib.concatMapStrings (x: "cp ${roleFile x} $out/${baseNameOf x.target}\n") fs}
+        '';
+      };
+    in
+    map (f: { inherit (f) target harness name repo; source = roleFile f; }) loose
+    ++ lib.mapAttrsToList dirUnit byDir;
+
+  # Every selected role, for Paseo's profile generator: name, description,
+  # writes, tier, default-provider, paseo-only, guard, body, source, and the
+  # tier table (docs/agents-and-mcp.md, "Roles").
+  rolesExport = jsonFormat.generate "piste-agents-roles.json" resolved.roles.export;
+
   manifest = {
     version = 2;
     inherit (cfg) zone presets targets;
@@ -53,7 +81,15 @@ let
       inherit (e) target kind name harness repo;
       source = linkSource e;
       store = e ? fetch;
-    }) resolved.links;
+    }) resolved.links
+    # Rendered roles (lib/agent-roles.nix): whole files, or an agy role's
+    # directory, in the store.
+    ++ map (u: {
+      inherit (u) target harness name repo;
+      kind = "agents";
+      source = "${u.source}";
+      store = true;
+    }) roleLinkUnits;
     instructions = map (i: {
       inherit (i) target harness fragments;
       block = "${blockFile i}";
@@ -148,6 +184,52 @@ let
     '';
   hookBins = lib.listToAttrs (map (e: lib.nameValuePair e.bin (hookBin e)) hooks.entries);
 
+  # agy's hooks run through the adapter (agents/hooks/agy-adapter.py), which
+  # wraps the bin of the real hook. Only built when some hook reaches agy.
+  agyEntries = lib.filter (e: e.agyMatcher != null) (hooksFor "antigravity");
+  agyAdapterEntry = {
+    name = "agy-adapter";
+    source = "piste-agents";
+    rel = "hooks/${hooks.agyAdapterScript}";
+    script = hooks.agyAdapterScript;
+    bin = hooks.agyAdapterBin;
+  };
+  agyHookBins = lib.optionalAttrs (agyEntries != [ ] || roleGuard.antigravity) {
+    ${hooks.agyAdapterBin} = hookBin agyAdapterEntry;
+  };
+
+  # The role guard (agents/hooks/role-guard.sh) that rendered roles' own hooks
+  # run: Claude's agent hook and agy's role hooks.json name its wrapper.
+  roleGuard = resolved.roles.guard;
+  roleGuardBins = lib.optionalAttrs (roleGuard.claude || roleGuard.antigravity) {
+    ${roleGuard.bin} = hookBin {
+      name = roleGuard.bin;
+      source = roleGuard.source;
+      rel = "hooks/${roleGuard.script}";
+      script = roleGuard.script;
+      bin = roleGuard.bin;
+    };
+  };
+  agyHookName = "piste-harness";
+  agyHooks = lib.foldl' (
+    acc: e:
+    acc
+    // {
+      ${e.eventName} = (acc.${e.eventName} or [ ]) ++ [
+        {
+          matcher = e.agyMatcher;
+          hooks = [
+            {
+              type = "command";
+              command = e.agyCommand;
+              inherit (e) timeout;
+            }
+          ];
+        }
+      ];
+    }
+  ) { } agyEntries;
+
   # PascalCase event -> matcher groups (entries sorted by hook name).
   hookGroups =
     h:
@@ -214,6 +296,11 @@ let
     codex = lib.optionalAttrs (lib.elem "codex" cfg.targets && hooksFor "codex" != [ ]) {
       target = hooks.codexTarget;
       hooks = hookGroups "codex";
+    };
+    antigravity = lib.optionalAttrs (lib.elem "antigravity" cfg.targets && agyEntries != [ ]) {
+      target = hooks.antigravityTarget;
+      name = agyHookName;
+      hooks = agyHooks;
     };
   };
 
@@ -336,6 +423,9 @@ in
     }
 
     (lib.mkIf cfg.enable {
+      # An overlay role that replaces an engine role of the same name.
+      warnings = resolved.roles.warnings;
+
       # piste-agents is not installed: `piste agents ...` does the same from the
       # piste on PATH. The activation script below runs the store copy.
       # rtk (unfree) comes with whatever resolves the rtk-rewrite hook or the
@@ -353,13 +443,16 @@ in
         )
         // lib.mapAttrs' (
           name: drv: lib.nameValuePair "${hooks.hookBinDir}/${name}" { source = "${drv}/bin/${name}"; }
-        ) hookBins
+        ) (hookBins // agyHookBins // roleGuardBins)
         // lib.optionalAttrs (hooksManifest.claude != { }) {
           ".local/share/piste-agents/claude-marketplace".source = claudeMarketplace;
         }
         // lib.mapAttrs' (
           name: file: lib.nameValuePair ".claude/profiles/${name}.json" { source = file; }
         ) profileFiles
+        // lib.optionalAttrs (resolved.roles.export.roles != [ ]) {
+          ".config/piste-agents/roles.json".source = rolesExport;
+        }
         // {
           # The declared state, read by `piste-agents apply` and `piste-agents check`.
           ".config/piste-agents/manifest.json".source = manifestFile;

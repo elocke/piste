@@ -51,9 +51,17 @@ let
     if hits == [ ] then null else lib.head (lib.head hits);
 
   trim = s: lib.strings.trim s;
+
+  roles = import ./agent-roles.nix { inherit lib splitFrontmatter; };
 in
 rec {
   inherit splitFrontmatter;
+  inherit (roles) tierNames;
+
+  # The harnesses piste agents can target: the one list `resolve` checks a
+  # host's targets against. A new harness is added here, in capabilities.toml
+  # and in the Go canon constants (cli/internal/agents/canon).
+  knownHarnesses = [ "claude" "codex" "antigravity" ];
 
   # name -> "skills/<category>/<name>" for every owned skill in a source.
   ownedSkills =
@@ -411,6 +419,42 @@ rec {
   hookBinDir = ".local/share/piste-agents/hooks/bin";
   hookCommand = script: "\"$HOME/${hookBinDir}/${hookBinName script}\"";
 
+  # agy (Antigravity CLI) names its tools differently and answers in its own
+  # shape, so its hooks run through agents/hooks/agy-adapter.py, which wraps the
+  # same scripts. The adapter has its own wrapper, installed beside the others.
+  agyAdapterBin = "agy-adapter";
+  agyAdapterScript = "agy-adapter.py";
+  agyCommand = script: "\"$HOME/${hookBinDir}/${agyAdapterBin}\" ${hookCommand script}";
+  # A hook's Claude tool-name matcher -> agy tool names (agy's file tools are
+  # named differently from build to build, so each Claude tool lists them all;
+  # agents/hooks/agy-adapter.py maps the same names back). NotebookEdit has no
+  # agy tool. A matcher with no agy tool at all is null: the hook is not
+  # rendered for agy. An empty matcher (all tools) stays empty.
+  agyTools = {
+    Bash = [ "run_command" ];
+    Read = [ "read_file" "view_file" ];
+    Grep = [ "grep_search" ];
+    Edit = [ "edit_file" "replace_file_content" ];
+    Write = [ "write_file" "write_to_file" "create_file" ];
+    MultiEdit = [ "multi_replace_file_content" ];
+    NotebookEdit = [ ];
+  };
+  agyMatcher =
+    name: matcher:
+    if matcher == "" then
+      ""
+    else
+      let
+        names = lib.unique (
+          lib.concatMap (
+            t:
+            agyTools.${t}
+              or (throw "piste.agents: hook '${name}': matcher '${matcher}' names '${t}', which has no agy tool mapping; known: ${lib.concatStringsSep ", " (attrNames agyTools)}")
+          ) (lib.splitString "|" matcher)
+        );
+      in
+      if names == [ ] then null else lib.concatStringsSep "|" names;
+
   # Hook declarations ([[hook]] in <source>/hooks.toml) by name, across all
   # sources; a name defined twice is an error.
   hookDecls =
@@ -476,6 +520,8 @@ rec {
               or (throw "piste.agents: a preset names hook '${name}', which no hooks.toml declares");
           hs = lib.intersectLists (h.targets or [ "claude" "codex" ]) merged.${name};
         in
+        assert lib.assertMsg (!(lib.elem "antigravity" hs) || h.event == "preToolUse")
+          "piste.agents: hook '${name}' (${h.event}) targets antigravity, but agy-adapter handles preToolUse hooks only";
         builtins.deepSeq (map (x: capFor x "hooks") hs) {
           inherit name hs;
           inherit (h) event matcher script source rel;
@@ -483,15 +529,19 @@ rec {
           eventName = hookEvents.${h.event};
           bin = hookBinName h.script;
           command = hookCommand h.script;
+          # null: no agy tool for the matcher, so nothing is rendered for agy.
+          agyMatcher = agyMatcher name h.matcher;
+          agyCommand = agyCommand h.script;
         };
       entries = lib.filter (e: e.hs != [ ]) (map entry (lib.sort (a: b: a < b) (attrNames merged)));
     in
     {
       entries = map (e: removeAttrs e [ "hs" ] // { harnesses = e.hs; }) entries;
       replaces = if entries == [ ] then { claude_plugins = [ ]; hook_commands = [ ]; } else decls.replaces;
-      inherit hookBinDir;
-      # Lazy: only read when a hook reaches Codex.
+      inherit hookBinDir agyAdapterBin agyAdapterScript;
+      # Lazy: only read when a hook reaches Codex or agy.
       codexTarget = (capFor "codex" "hooks").path;
+      antigravityTarget = (capFor "antigravity" "hooks").path;
     };
 
   # Everything the host gets. `sources` is a list of
@@ -509,6 +559,8 @@ rec {
       # Trust zones: a work host never resolves personal content, and
       # the reverse. "shared" is allowed everywhere.
       zoneViolations = lib.filter (s: s.zone != "shared" && s.zone != zone) sources;
+
+      unknownTargets = lib.subtractLists knownHarnesses targets;
 
       capabilitySources = lib.filter (s: s.capabilities) sources;
       capabilities =
@@ -659,7 +711,10 @@ rec {
             ) (p.${kind} or [ ]);
         in
         {
-          links = skillEntries ++ fileEntries "agents" ++ fileEntries "commands";
+          links = skillEntries ++ fileEntries "commands";
+          # Agents resolve by name across the sources (an overlay's role of an
+          # engine role's name wins); see `agentsOut` below.
+          agents = map (n: { name = n; harnesses = hs; }) (p.agents or [ ]);
           # Declared but not locked yet: reported, not deployed.
           deferred = lib.filter (n: !(owned ? ${n}) && !(locked ? ${n})) (p.skills or [ ]);
           instructions = p.instructions or [ ];
@@ -668,6 +723,77 @@ rec {
         };
 
       parts = map perPreset resolved;
+
+      # Agents: name -> the harnesses its presets reach, then the source that
+      # has agents/<name>.md under its folder (agents/agents/<name>.md in the
+      # engine or an overlay). One source: it. Several: the one of the host's
+      # zone replaces the shared one, with a warning; two of the zone is an
+      # error. A role (the neutral format, lib/agent-roles.nix) renders per
+      # harness; a Claude-shaped agent links as authored, Claude only.
+      agentHarnesses = lib.foldl' (
+        acc: a: acc // { ${a.name} = lib.unique ((acc.${a.name} or [ ]) ++ a.harnesses); }
+      ) { } (lib.concatMap (x: x.agents) parts);
+      findAgent =
+        n:
+        let
+          hits = lib.filter (s: pathExists (s.store + "/agents/${n}.md")) sources;
+          own = lib.filter (s: s.zone != "shared") hits;
+          pick =
+            if hits == [ ] then
+              throw "piste.agents: a preset names agents/'${n}', absent from every source"
+            else if lib.length hits == 1 then
+              lib.head hits
+            else if lib.length own == 1 then
+              lib.head own
+            else
+              throw "piste.agents: agents/${n}.md is in more than one source (${lib.concatMapStringsSep ", " (s: s.name) hits}); one ${zone} source may replace a shared one";
+          text = readFile (pick.store + "/agents/${n}.md");
+        in
+        {
+          name = n;
+          src = pick;
+          harnesses = agentHarnesses.${n};
+          isRole = roles.isRole text;
+          role = roles.parse { source = pick.name; name = n; inherit text; };
+          warning = lib.optional (lib.length hits > 1)
+            "piste.agents: role '${n}' from ${pick.name} replaces the one in ${lib.concatMapStringsSep ", " (s: s.name) (lib.remove pick hits)}";
+        };
+      agentsFound = map findAgent (lib.sort (a: b: a < b) (attrNames agentHarnesses));
+      roleAgents = lib.filter (a: a.isRole) agentsFound;
+      legacyLinks = lib.concatMap (
+        a:
+        map (
+          h:
+          if h != "claude" then
+            throw "piste.agents: agents/${a.name}.md (${a.src.name}) is a Claude-shaped agent (no writes/tier), which renders for claude only, not ${h}; write it as a role (lib/agent-roles.nix)"
+          else
+            {
+              kind = "agents";
+              name = a.name;
+              harness = h;
+              repo = a.src.name;
+              rel = "agents/${a.name}.md";
+              target = lib.replaceStrings [ "{name}" ] [ a.name ] (capFor h "agents").path;
+            }
+        ) a.harnesses
+      ) (lib.filter (a: !a.isRole) agentsFound);
+      tierTable = roles.tiers { inherit sources zone; };
+      roleFiles = lib.concatMap (
+        a:
+        lib.concatMap (
+          h:
+          map (f: f // { harness = h; name = a.name; repo = a.src.name; }) (
+            roles.render {
+              role = a.role;
+              harness = h;
+              inherit tierTable;
+              caps = capabilities;
+            }
+          )
+        ) (lib.sort (x: y: x < y) a.harnesses)
+      ) roleAgents;
+      roleWarnings = lib.concatMap (a: a.warning) agentsFound;
+      guardedOn = h: lib.any (a: a.role.guard != "none" && !a.role.paseo-only && lib.elem h a.harnesses) roleAgents;
 
       # The same artifact from two presets is fine (dedupe); two different
       # sources for one target path is not.
@@ -678,7 +804,7 @@ rec {
             throw "piste.agents: two presets map different artifacts to ${e.target}"
           else
             acc // { ${e.target} = e; }
-        ) { } (lib.concatMap (x: x.links) parts)
+        ) { } (lib.concatMap (x: x.links) parts ++ legacyLinks)
       );
 
       # Instruction fragments resolve by name across all sources (unique).
@@ -718,7 +844,9 @@ rec {
         }
       ) instrHarnesses;
     in
-    if zoneViolations != [ ] then
+    if unknownTargets != [ ] then
+      throw "piste.agents: unknown harness target(s) ${lib.concatStringsSep ", " unknownTargets}; known: ${lib.concatStringsSep ", " knownHarnesses}"
+    else if zoneViolations != [ ] then
       throw "piste.agents: ${zone} host resolves source(s) from another zone: ${
         lib.concatMapStringsSep ", " (s: "${s.name} (${s.zone})") zoneViolations
       }"
@@ -732,6 +860,27 @@ rec {
         hooks = resolveHooks {
           inherit sources capFor;
           selected = lib.concatMap (x: x.hooks) parts;
+        };
+        roles = {
+          files = lib.sort (a: b: a.target < b.target) roleFiles;
+          warnings = roleWarnings;
+          # The role guard's wrappers: role-guard for a Claude or agy role
+          # that has one, agy-adapter for an agy one.
+          guard = {
+            claude = guardedOn "claude";
+            antigravity = guardedOn "antigravity";
+            source = (lib.head capabilitySources).name;
+            script = roles.guardScript;
+            bin = roles.guardBin;
+          };
+          # Every selected role, paseo-only ones included, for Paseo's
+          # profile generator (written to ~/.config/piste-agents/roles.json).
+          export = {
+            version = 1;
+            roles = map (a: roles.export a.role) roleAgents;
+            tiers = tierTable;
+            warnings = roleWarnings;
+          };
         };
       };
 

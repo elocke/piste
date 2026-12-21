@@ -28,6 +28,30 @@ func init() { register("mcp", newMCP) }
 
 var syncable = []string{"claude-code", "codex"}
 
+// syncableFor is the harnesses to reconcile for these servers: Claude Code and
+// Codex always; Antigravity when a server names it, or when agy's own
+// mcp_config.json (agyNames) still holds a server the manifest retires or
+// declares, so --prune can remove it after its last agy server is gone. A
+// host that never used agy doesn't hear of it, and agy need not be installed.
+func syncableFor(servers []mcp.Server, retired map[string]bool, agyNames func() []string) []string {
+	out := append([]string(nil), syncable...)
+	declared := map[string]bool{}
+	for _, s := range servers {
+		declared[s.Name] = true
+		for _, h := range s.Harnesses {
+			if h == "antigravity" {
+				return append(out, h)
+			}
+		}
+	}
+	for _, n := range agyNames() {
+		if retired[n] || declared[n] {
+			return append(out, "antigravity")
+		}
+	}
+	return out
+}
+
 // clickErr prints "Error: msg" and exits 1.
 func (a *App) clickErr(msg string) error {
 	fmt.Fprintln(a.Stderr, "Error: "+msg)
@@ -149,6 +173,27 @@ func buildAdd(harness string, s mcp.Server) ([]string, error) {
 			cmd = append(cmd, "-e", kv.K+"="+kv.V)
 		}
 		return append(append(cmd, "--", s.Command), s.Args...), nil
+	case "antigravity":
+		// Flags go before the name; `--` keeps a command that starts with
+		// a dash from being read as one.
+		cmd := []string{"agy", "mcp", "add"}
+		if s.Transport == "http" {
+			if s.URL == "" {
+				return nil, fmt.Errorf("server '%s': http server has no url", s.Name)
+			}
+			if s.BearerEnv != "" {
+				cmd = append(cmd, "--header", "Authorization: Bearer ${"+s.BearerEnv+"}")
+			}
+			return append(cmd, s.Name, s.URL), nil
+		}
+		if s.Command == "" {
+			return nil, fmt.Errorf("server '%s': stdio server has no command", s.Name)
+		}
+		for _, kv := range s.EnvFor(harness) {
+			cmd = append(cmd, "--env", kv.K+"="+kv.V)
+		}
+		cmd = append(cmd, s.Name, "--", s.Command)
+		return append(cmd, s.Args...), nil
 	case "codex":
 		cmd := []string{"codex", "mcp", "add", s.Name}
 		if s.Transport == "http" {
@@ -173,8 +218,11 @@ func buildAdd(harness string, s mcp.Server) ([]string, error) {
 }
 
 func buildRemove(harness, name string) []string {
-	if harness == "claude-code" {
+	switch harness {
+	case "claude-code":
 		return []string{"claude", "mcp", "remove", "--scope", "user", name}
+	case "antigravity":
+		return []string{"agy", "mcp", "remove", name}
 	}
 	return []string{"codex", "mcp", "remove", name}
 }
@@ -242,7 +290,56 @@ func runCapture(argv []string, timeout time.Duration) (string, string, int, erro
 	return out.String(), errb.String(), 0, err
 }
 
+// agyConfig is agy's user MCP file; agy's `mcp add|remove` write it, piste
+// only reads it.
+func agyConfig() string {
+	return filepath.Join(homeDir(), ".gemini", "config", "mcp_config.json")
+}
+
+// agyOwned is every server in agy's user mcp_config.json. A missing file is
+// no servers; a file that doesn't parse is an error, not an empty set.
+func (a *App) agyOwned() (map[string]mcp.Def, error) {
+	out, err := readAgyOwned()
+	if err != nil {
+		return nil, a.clickErr(agyConfig() + " is not valid JSON")
+	}
+	return out, nil
+}
+
+func readAgyOwned() (map[string]mcp.Def, error) {
+	out := map[string]mcp.Def{}
+	b, err := os.ReadFile(agyConfig())
+	if err != nil {
+		return out, nil
+	}
+	if len(strings.TrimSpace(string(b))) == 0 {
+		return out, nil // agy creates the file empty
+	}
+	var data struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &data); err != nil {
+		return nil, err
+	}
+	for n, e := range data.MCPServers {
+		out[n] = mcp.AgyDef(e)
+	}
+	return out, nil
+}
+
 func (a *App) observed(harness string) ([]string, error) {
+	if harness == "antigravity" {
+		owned, err := a.agyOwned()
+		if err != nil {
+			return nil, err
+		}
+		names := make([]string, 0, len(owned))
+		for n := range owned {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return names, nil
+	}
 	if harness == "claude-code" {
 		out, errs, code, err := runCapture([]string{"claude", "mcp", "list"}, 180*time.Second)
 		if err != nil {
@@ -433,18 +530,35 @@ func (a *App) plans(servers []mcp.Server, retired map[string]bool, host string) 
 		declared[s.Name] = true
 	}
 	var out []harnessPlan
-	for _, h := range syncable {
+	agyNames := func() []string {
+		owned, err := readAgyOwned()
+		if err != nil {
+			return nil // unreadable: agy stays out unless a server names it
+		}
+		var names []string
+		for n := range owned {
+			names = append(names, n)
+		}
+		return names
+	}
+	for _, h := range syncableFor(servers, retired, agyNames) {
 		var desired []mcp.Server
 		for _, s := range mcp.ServersFor(servers, h, host) {
 			desired = append(desired, s.Expanded(home))
 		}
 		var owned map[string]mcp.Def
-		if h == "claude-code" {
+		switch h {
+		case "claude-code":
 			var err error
 			if owned, err = a.claudeOwned(); err != nil {
 				return nil, err
 			}
-		} else {
+		case "antigravity":
+			var err error
+			if owned, err = a.agyOwned(); err != nil {
+				return nil, err
+			}
+		default:
 			owned = a.codexOwned()
 		}
 		listed, err := a.observed(h)
@@ -512,8 +626,11 @@ func (a *App) runStep(h string, st mcpStep, readd *mcpStep) bool {
 	}
 	if readd != nil && strings.Contains(errs+out, "already exists") {
 		where := "codex mcp list"
-		if h == "claude-code" {
+		switch h {
+		case "claude-code":
 			where = claudeGlobalConfig()
+		case "antigravity":
+			where = agyConfig()
 		}
 		v := st.verb
 		if i := strings.Index(v, " "); i >= 0 {

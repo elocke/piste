@@ -1,0 +1,2 @@
+targets = ["claude", "codex", "antigravity"]
+agents = ["builder", "coord", "free", "reviewer"]

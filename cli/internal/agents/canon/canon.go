@@ -21,9 +21,20 @@ const (
 	Claude       = "claude"
 	ClaudePlugin = "claude-plugin" // the piste-harness plugin carrier
 	Codex        = "codex"
+	Antigravity  = "antigravity" // agy: user scope only so far (skills, instructions, MCP)
 	Hermes       = "hermes"
 	AgentsMD     = "agentsmd" // .agents/ + AGENTS.md, shared by Codex and others
 )
+
+// Harnesses is the one list of the harnesses the engine renders for. A new
+// harness gets its constant above and an entry here (and a table in
+// agents/capabilities.toml, and lib/agents.nix's knownHarnesses).
+var Harnesses = []string{Claude, ClaudePlugin, Codex, Antigravity, Hermes}
+
+// UnknownHarness is the error for a harness name not in Harnesses.
+func UnknownHarness(what, harness string) error {
+	return fmt.Errorf("%s: unknown harness %q (known: %s)", what, harness, strings.Join(Harnesses, ", "))
+}
 
 // Scope of a render.
 type Scope string
@@ -127,6 +138,15 @@ type Subagent struct {
 	Frontmatter map[string]any
 	Order       []string
 	Body        string
+}
+
+// IsRole reports whether the file is a role, the neutral agent format
+// (lib/agent-roles.nix): its frontmatter has writes or tier. piste.agents
+// renders roles at user scope; anything else is a Claude-style agent.
+func (a Subagent) IsRole() bool {
+	_, w := a.Frontmatter["writes"]
+	_, t := a.Frontmatter["tier"]
+	return w || t
 }
 
 // LoadSubagent reads an agents/<name>.md file.

@@ -451,3 +451,68 @@ func TestCodexExecpolicyInt(t *testing.T) {
 	check(`"decision":"allow"}`, "git", "status")
 	check(`"decision":"prompt"}`, "git", "push", "origin", "main")
 }
+
+// Codex ignores sandbox_mode in agent files, so the renderer doesn't emit it,
+// even when the `codex:` section carries one.
+func TestCodexSubagentOmitsSandboxMode(t *testing.T) {
+	a := canon.Subagent{
+		Name: "rev",
+		Frontmatter: map[string]any{
+			"name": "rev", "description": "d",
+			"codex": map[string]any{"model": "m", "model_reasoning_effort": "high", "sandbox_mode": "read-only"},
+		},
+		Body: "Review.",
+	}
+	b, err := CodexSubagentTOML(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "name = 'rev'\ndescription = 'd'\nmodel = 'm'\nmodel_reasoning_effort = 'high'\ndeveloper_instructions = 'Review.'\n"
+	if string(b) != want {
+		t.Fatalf("got %q, want %q", b, want)
+	}
+}
+
+// Antigravity has no project-scope subagent rendering (roles reach agy at user
+// scope): an explicit gap (a warning and no artifact), not an unknown-harness error.
+func TestSubagentAntigravityIsAGap(t *testing.T) {
+	r, err := Subagent(canon.Antigravity, canon.Subagent{Name: "x"})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(r.Artifacts) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "antigravity: subagent x not rendered") {
+		t.Fatalf("artifacts = %v, warnings = %v", r.Artifacts, r.Warnings)
+	}
+}
+
+// A harness that isn't a known subagent target is rejected, naming the
+// harness and the known ones.
+func TestSubagentUnknownHarness(t *testing.T) {
+	_, err := Subagent("nope", canon.Subagent{Name: "x"})
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "(known: claude, claude-plugin, codex, antigravity, hermes)") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A role (the neutral format: writes/tier, lib/agent-roles.nix) is rendered at
+// user scope by piste.agents, with its tier's model and its role guard. The
+// project renderer can do neither, so it refuses a role, naming it, rather
+// than copying the neutral keys into a Claude or Codex file without the guard.
+func TestSubagentRefusesARole(t *testing.T) {
+	role := canon.Subagent{Name: "implementer", Frontmatter: map[string]any{
+		"name": "implementer", "description": "d", "writes": true, "tier": "medium",
+	}, Body: "b\n"}
+	if !role.IsRole() {
+		t.Fatal("a file with writes/tier is not a role")
+	}
+	for _, h := range []string{canon.Claude, canon.ClaudePlugin, canon.Codex} {
+		r, err := Subagent(h, role)
+		if err == nil || len(r.Artifacts) != 0 || !strings.Contains(err.Error(), "implementer is a role") || !strings.Contains(err.Error(), "piste.agents") {
+			t.Fatalf("%s: err = %v, artifacts = %v", h, err, r.Artifacts)
+		}
+	}
+	legacy := canon.Subagent{Name: "rev", Frontmatter: map[string]any{"name": "rev", "description": "d", "model": "sonnet"}, Body: "b\n"}
+	if legacy.IsRole() {
+		t.Fatal("a Claude-shaped agent counts as a role")
+	}
+}

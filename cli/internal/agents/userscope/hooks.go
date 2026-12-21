@@ -4,6 +4,10 @@ package userscope
 //
 //	Claude  the local carrier plugin piste-harness@piste-local, installed and
 //	        updated through the claude CLI (settings.json is never edited).
+//	agy     one owned entry, named by the manifest, in the hooks file agy
+//	        keys by hook name (~/.gemini/config/hooks.json); the ledger records
+//	        its name, and only that entry is ever replaced or removed. agy has
+//	        no trust step.
 //	Codex   owned matcher groups in ~/.codex/hooks.json next to the foreign
 //	        ones; the ledger records each owned group by content hash and
 //	        only those are ever removed. Owned hooks are trusted
@@ -95,7 +99,7 @@ func claudeJSON(args ...string) (any, error) {
 
 // HooksSpec is the manifest's "hooks" section.
 type HooksSpec struct {
-	Claude, Codex, Replaces *Obj
+	Claude, Codex, Antigravity, Replaces *Obj
 }
 
 func hooksSpec(m *Manifest) HooksSpec {
@@ -107,7 +111,7 @@ func hooksSpec(m *Manifest) HooksSpec {
 		}
 		return o
 	}
-	return HooksSpec{Claude: get("claude"), Codex: get("codex"), Replaces: get("replaces")}
+	return HooksSpec{Claude: get("claude"), Codex: get("codex"), Antigravity: get("antigravity"), Replaces: get("replaces")}
 }
 
 type declGroup struct {
@@ -395,6 +399,121 @@ func syncCodex(spec *Obj, ledger *Obj, dryRun bool, out io.Writer, home string) 
 	return nil
 }
 
+// readAgyHooks reads agy's hooks file: missing or empty, it is {}.
+func readAgyHooks(path string) (*Obj, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && len(strings.TrimSpace(string(b))) == 0) {
+		return NewObj(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := ParseOrdered(b)
+	if err != nil {
+		return nil, HookError{fmt.Sprintf("%s: not valid JSON (%s); left as it is", path, err)}
+	}
+	o, ok := v.(*Obj)
+	if !ok {
+		return nil, HookError{fmt.Sprintf("%s: not a JSON object; left as it is", path)}
+	}
+	return o, nil
+}
+
+// dropAgyEntry removes the entry piste owned in an agy hooks file it no
+// longer targets; the rest of that file is left as it is.
+func dropAgyEntry(path, home, name string, dryRun bool, out io.Writer) error {
+	if err := guardTarget(path, home); err != nil {
+		return err
+	}
+	data, err := readAgyHooks(path)
+	if err != nil {
+		return err
+	}
+	if !data.Has(name) {
+		return nil
+	}
+	data.Del(name)
+	verb := "removing"
+	if dryRun {
+		verb = "would remove"
+	}
+	fmt.Fprintf(out, "piste-agents: %s owned hook entry from %s (the target moved)\n", verb, path)
+	if dryRun {
+		return nil
+	}
+	return writeAtomic(path, encode(data, "  ")+"\n")
+}
+
+// syncAntigravity keeps the one entry piste owns in agy's hooks file: the
+// declared one (named by the manifest) is set to the declared groups, a
+// previously owned one that is no longer declared (or renamed) is removed, and
+// every other entry is left alone. An entry of the same name that the ledger
+// never recorded is only taken over when a hook is declared for it.
+func syncAntigravity(spec *Obj, ledger *Obj, dryRun bool, out io.Writer, home string) error {
+	name, target := getS(spec, "name"), getS(spec, "target")
+	ownedName, ownedTarget := getS(ledger, "antigravity_name"), getS(ledger, "antigravity_target")
+	if spec == nil && ownedName == "" {
+		return nil
+	}
+	if target == "" {
+		target = ownedTarget
+	}
+	path := filepath.Join(home, target)
+	if err := guardTarget(path, home); err != nil {
+		return err
+	}
+	// The target moved (capabilities.toml): the entry owned in the old file
+	// goes first, so it neither keeps firing there nor is forgotten.
+	if ownedName != "" && ownedTarget != "" && ownedTarget != target {
+		if err := dropAgyEntry(filepath.Join(home, ownedTarget), home, ownedName, dryRun, out); err != nil {
+			return err
+		}
+	}
+	data, err := readAgyHooks(path)
+	if err != nil {
+		return err
+	}
+	changed := false
+	if ownedName != "" && (spec == nil || ownedName != name || ownedTarget != target) && ownedTarget == target {
+		if data.Has(ownedName) {
+			data.Del(ownedName)
+			changed = true
+		}
+	}
+	if spec != nil {
+		entry, _ := spec.Get("hooks").(*Obj)
+		if canonical(data.Get(name)) != canonical(entry) || !data.Has(name) {
+			data.Set(name, entry)
+			changed = true
+		}
+	}
+	if changed {
+		verb := "updating"
+		if dryRun {
+			verb = "would update"
+		}
+		fmt.Fprintf(out, "piste-agents: %s owned hook entry in %s\n", verb, path)
+		if !dryRun {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := writeAtomic(path, encode(data, "  ")+"\n"); err != nil {
+				return err
+			}
+		}
+	}
+	if !dryRun {
+		if spec != nil {
+			ledger.Set("antigravity_name", name)
+			ledger.Set("antigravity_target", target)
+		} else {
+			ledger.Del("antigravity_name")
+			ledger.Del("antigravity_target")
+		}
+	}
+	return nil
+}
+
 // CodexServer is a minimal JSON-RPC client for `codex app-server` (stdio,
 // one JSON object per line).
 type CodexServer struct {
@@ -579,6 +698,7 @@ func SyncHooks(m *Manifest, ledgerPath, home string, dryRun bool, out, errw io.W
 			return syncCodex(spec.Codex, ledger, dryRun, out, home)
 		}},
 		{"codex trust", func() error { return trustCodex(spec.Codex, dryRun, out, home) }},
+		{"antigravity", func() error { return syncAntigravity(spec.Antigravity, ledger, dryRun, out, home) }},
 	}
 	for _, st := range steps {
 		if err := st.fn(); err != nil {
@@ -660,7 +780,7 @@ func loadJSONOr(path string, def *Obj) (*Obj, error) {
 // CheckHooks is the check rows for owned, replaced and foreign hooks.
 func CheckHooks(m *Manifest, home string) ([]Row, error) {
 	spec := hooksSpec(m)
-	if spec.Claude == nil && spec.Codex == nil {
+	if spec.Claude == nil && spec.Codex == nil && spec.Antigravity == nil {
 		return nil, nil
 	}
 	var rows []Row
@@ -805,6 +925,22 @@ func CheckHooks(m *Manifest, home string) ([]Row, error) {
 			rows = append(rows, Row{"unknown", "hooks-trust", "codex", err.Error()})
 		} else {
 			rows = append(rows, trustRows...)
+		}
+	}
+	if c := spec.Antigravity; c != nil {
+		name := getS(c, "name")
+		data, err := readAgyHooks(filepath.Join(home, getS(c, "target")))
+		if err != nil {
+			rows = append(rows, Row{"unknown", "hooks", "antigravity:" + name, err.Error()})
+		} else {
+			state, detail := "ok", "agy fails open: a broken hook allows the call"
+			switch {
+			case !data.Has(name):
+				state, detail = "missing", "run `piste agents sync --user`"
+			case canonical(data.Get(name)) != canonical(c.Get("hooks")):
+				state, detail = "stale", "differs from the declared hooks; run `piste agents sync --user`"
+			}
+			rows = append(rows, Row{state, "hooks", "antigravity:" + name, detail})
 		}
 	}
 	return rows, nil

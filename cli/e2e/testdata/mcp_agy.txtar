@@ -1,0 +1,134 @@
+# `piste mcp check|sync` for the antigravity harness: servers that name it go
+# through `agy mcp add|remove` (never a write to mcp_config.json), what is
+# already there is read from ~/.gemini/config/mcp_config.json, and a manifest
+# that names no antigravity server leaves agy out of the report entirely.
+# Outputs are frozen in $GOLDEN/mcp_agy.
+
+chmod 0755 scenario.sh
+chmod 0755 fakebin/claude
+chmod 0755 fakebin/codex
+chmod 0755 fakebin/agy
+chmod 0755 fakebin/fake.py
+env USER=tester
+
+exec sh scenario.sh
+grep '^agy mcp add --env LOG=info --env AGY=1 tool -- .*/h/bin/tool --flag$' out/05-sync.calls
+grep '^agy mcp add --header Authorization: Bearer \${GW_TOKEN} gw https://gw.example/mcp$' out/05-sync.calls
+grep '^agy mcp remove old$' out/04-prune-apply.calls
+! grep 'antigravity' out/06-no-agy.out
+! grep 'antigravity' out/06-no-agy.err
+! grep 'agy' out/06-no-agy.calls
+grep 'antigravity: tool would be pruned' out/07-retired-check.out
+grep '^agy mcp remove tool$' out/08-retired-prune.calls
+cmpworkdir $WORK/out $GOLDEN/mcp_agy
+
+-- fakebin/fake.py --
+import json, os, sys
+tool = sys.argv[1]; args = sys.argv[2:]
+with open(os.environ["FAKE_WORK"] + "/calls", "a") as f:
+    f.write(" ".join([tool] + args) + "\n")
+if tool == "claude" and args[:2] == ["mcp", "list"]:
+    print("Checking MCP server health…\n")
+    print("\nLocation: /home/x/.claude.json")
+if tool == "codex" and args[:3] == ["mcp", "list", "--json"]:
+    print("[]")
+sys.exit(0)
+-- fakebin/claude --
+#!/bin/sh
+exec python3 "$FAKE_WORK/fakebin/fake.py" claude "$@"
+-- fakebin/codex --
+#!/bin/sh
+exec python3 "$FAKE_WORK/fakebin/fake.py" codex "$@"
+-- fakebin/agy --
+#!/bin/sh
+exec python3 "$FAKE_WORK/fakebin/fake.py" agy "$@"
+-- scenario.sh --
+out=$WORK/out
+rm -rf "$out" "$WORK/h"; mkdir -p "$out" "$WORK/h/src/personal/agents" "$WORK/h/.gemini/config"
+H=$WORK/h
+sed "s|HOSTNAME|testhost|" $WORK/fx/agents.toml > "$H/src/personal/agents/agents.toml"
+cp $WORK/fx/mcp_config.json "$H/.gemini/config/mcp_config.json"
+echo '{}' > "$H/.claude.json"
+export HOME=$H FAKE_WORK=$WORK PATH=$WORK/fakebin:$PATH COLUMNS=500
+cd "$H/src/personal"
+run() {
+  step=$1; shift
+  : > "$WORK/calls"
+  piste "$@" >"$out/$step.out" 2>"$out/$step.err"
+  echo $? > "$out/$step.rc"
+  cp "$WORK/calls" "$out/$step.calls"
+}
+run 01-check mcp check
+run 02-dry mcp sync --dry-run
+run 03-prune-dry mcp sync --prune
+GW_TOKEN=x run 04-prune-apply mcp sync --prune --apply
+GW_TOKEN=x run 05-sync mcp sync
+# A manifest with no antigravity server: agy is not mentioned, not called.
+cp $WORK/fx/agents-no-agy.toml "$H/src/personal/agents/agents.toml"
+run 06-no-agy mcp check
+# The only antigravity server is retired: agy is still reconciled (from what
+# its mcp_config.json holds), so --prune removes it.
+cp $WORK/fx/agents-agy-retired.toml "$H/src/personal/agents/agents.toml"
+cp $WORK/fx/mcp_config-tool.json "$H/.gemini/config/mcp_config.json"
+run 07-retired-check mcp check
+run 08-retired-prune mcp sync --prune --apply
+exit 0
+-- fx/agents.toml --
+retired = ["old"]
+
+[[mcp]]
+name = "gw"
+transport = "http"
+url = "https://gw.example/mcp"
+bearerEnv = "GW_TOKEN"
+harnesses = ["codex", "antigravity"]
+
+[[mcp]]
+name = "tool"
+transport = "stdio"
+command = "~/bin/tool"
+args = ["--flag"]
+env = { LOG = "info" }
+harnesses = ["antigravity"]
+harnessEnv = { antigravity = { AGY = "1" } }
+
+[[mcp]]
+name = "same"
+transport = "stdio"
+command = "same-mcp"
+args = ["-x"]
+harnesses = ["antigravity"]
+
+[[mcp]]
+name = "elsewhere"
+transport = "stdio"
+command = "x"
+harnesses = ["antigravity"]
+hosts = ["some-other-host"]
+-- fx/agents-no-agy.toml --
+[[mcp]]
+name = "only-codex"
+transport = "stdio"
+command = "x"
+harnesses = ["codex"]
+-- fx/agents-agy-retired.toml --
+retired = ["tool"]
+
+[[mcp]]
+name = "only-codex"
+transport = "stdio"
+command = "x"
+harnesses = ["codex"]
+-- fx/mcp_config-tool.json --
+{"mcpServers": {
+  "tool": {"disabled": false, "command": "/h/bin/tool", "args": ["--flag"]},
+  "mine": {"disabled": false, "command": "node", "args": ["/x.js"]}
+}}
+-- fx/mcp_config.json --
+{"mcpServers": {
+  "gw": {"disabled": false, "serverUrl": "https://old.example/mcp", "headers": {"Authorization": "Bearer literal"}},
+  "same": {"disabled": false, "command": "same-mcp", "args": ["-x"]},
+  "old": {"disabled": false, "command": "old-mcp"},
+  "elsewhere": {"disabled": false, "command": "x"},
+  "mine": {"disabled": false, "command": "node", "args": ["/x.js"]}
+}}

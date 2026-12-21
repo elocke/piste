@@ -157,6 +157,15 @@ func (p *Project) Render() ([]rendered, []lock.Entry, error) {
 			}
 			add(u.ID, r, err)
 		case "agent":
+			// A role renders at user scope only (adapter.Subagent refuses it).
+			// A project that used it before it became one (v0.3.0's
+			// implementer, adversarial-reviewer) still syncs: the entry is
+			// skipped and left out of the lock, so a copy an earlier sync
+			// wrote is removed.
+			if it.Agent.IsRole() {
+				p.Warnings = append(p.Warnings, fmt.Sprintf("%s: skipped: agent %s is a role now, and roles render at user scope from a piste.agents preset (subagents), not into a project; drop it from %s", u.ID, it.Agent.Name, project.ManifestFile))
+				continue
+			}
 			if claude {
 				r, err := adapter.Subagent(canon.Claude, *it.Agent)
 				add(u.ID, r, err)

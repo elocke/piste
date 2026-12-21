@@ -14,6 +14,7 @@ var fixture = map[string]string{
 	"s/skills/web/alpha/scripts/run": "#!/bin/sh\n",
 	"s/skills/web/forky/SKILL.md":    "---\nname: forky\ndescription: Use when forking.\ncontext: fork\n---\nFork.\n",
 	"s/agents/rev.md":                "---\nname: rev\ndescription: Reviews.\ntools: Read\n---\nReview.\n",
+	"s/agents/impl.md":               "---\nname: impl\ndescription: Implements.\nwrites: true\ntier: medium\nclaude:\n  color: green\n---\nBuild.\n",
 	"s/instructions/never.md":        "## Never\n",
 	"s/hooks.toml":                   "[[hook]]\nname = \"guard\"\nevent = \"preToolUse\"\nscript = \"guard.sh\"\n",
 	"s/hooks/guard.sh":               "#!/bin/sh\nexit 0\n",
@@ -105,6 +106,12 @@ func TestMeta(t *testing.T) {
 	}
 	if m := r.Meta(r.Items["personal:3p-skill/tp"]); m.Trust != "third-party" || m.AllowedBy != "github:ok/*" || m.Commit != "abc" {
 		t.Errorf("tp: %+v", m)
+	}
+	// A role reaches every harness at user scope, from a preset, and loses
+	// nothing there; the project renderer refuses it (adapter.Subagent).
+	if m := r.Meta(r.Items["shared:agent/impl"]); strings.Join(m.Harnesses, ",") != "claude,codex,antigravity" || m.Lossy != nil ||
+		strings.Join(m.Requires, ",") != "user scope: a piste.agents preset" || m.Description != "Implements." {
+		t.Errorf("impl: %+v", m)
 	}
 	if got := r.Search("third", "", "codex", "personal"); len(got) != 1 || got[0].ID != "personal:3p-skill/tp" {
 		t.Errorf("search: %+v", got)

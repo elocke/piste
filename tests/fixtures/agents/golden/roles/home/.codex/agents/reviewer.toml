@@ -1,0 +1,8 @@
+name = "reviewer"
+description = "Reviews a change: read-only, findings with evidence."
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+developer_instructions = '''
+You review. Never change files.
+Report findings, most severe first.
+'''

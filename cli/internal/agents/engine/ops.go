@@ -26,13 +26,19 @@ import (
 func (p *Project) Add(ids ...string) (*plan.Plan, error) {
 	text := p.Text
 	for _, id := range ids {
-		if _, err := p.admit(id); err != nil {
+		it, err := p.admit(id)
+		if err != nil {
 			return nil, err
+		}
+		// Sync skips a role an older manifest still uses (Render); adding
+		// one is refused, as adapter.Subagent refuses it for these two.
+		hs := p.Manifest.Effective()
+		if it.Agent != nil && it.Agent.IsRole() && (has(hs, canon.Claude) || has(hs, canon.Codex)) {
+			return nil, fmt.Errorf("agent %s is a role (writes/tier): roles render at user scope, from a piste.agents preset (its tier's model and role guard), not into a project", it.Agent.Name)
 		}
 		if p.Manifest.Uses(id) {
 			return nil, fmt.Errorf("%s is already used", id)
 		}
-		var err error
 		if text, err = project.AddUse(text, id); err != nil {
 			return nil, err
 		}

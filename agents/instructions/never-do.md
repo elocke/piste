@@ -1,5 +1,5 @@
 ---
-targets: ["claude", "codex"]
+targets: ["claude", "codex", "antigravity"]
 order: 10
 ---
 ## NEVER EVER DO

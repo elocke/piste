@@ -1,6 +1,7 @@
 # Agents and MCP servers (`piste agents`, `piste mcp`)
 
-- How do Claude Code and Codex get skills, instructions and hooks from piste?
+- How do Claude Code, Codex and the Antigravity CLI (`agy`) get skills, instructions and hooks from piste?
+- How do I write an agent (a role) once and have every harness get it?
 - How do I add third-party skills, plugins and MCP servers, and keep every machine in step?
 - How do I add my own beside a team layer's?
 - How does an overlay prove its agent content stays in its zone?
@@ -39,15 +40,20 @@ defined twice, or a preset naming something that would not deploy.
   `piste agents apply` into the `<!-- piste-agents:begin/end -->` block of
   `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; the rest of each file is
   never touched. `@file` imports are inlined for Codex.
+- **Antigravity (`agy`), hooks on agy and roles** have their own sections below;
+  `subagents` and the other presets that list roles render them per harness.
 - **Hooks** are declared in a zone's `hooks.toml` (an event, a tool matcher, a
   script in `hooks/`, the harnesses); a host gets one when a preset lists it
   under `hooks = [ … ]`. The engine has two presets of them, both opt-in:
   `guard` (a guard against destructive commands, dotenv reads and commits that
   leak a secret) and `rtk` (the rtk token-saving rewrite, its instruction, and
   the rtk binary on PATH). `piste agents sync --user` delivers them: Claude Code as a
-  local plugin, Codex as trusted entries in `~/.codex/hooks.json`. After
-selecting `rtk`, run `rtk init -g` once: Claude's rtk instruction imports
-`~/.claude/RTK.md`, which only that command creates.
+  local plugin, Codex as trusted entries in `~/.codex/hooks.json`, agy as one
+  entry, `piste-harness`, in `~/.gemini/config/hooks.json` (agy keys that file
+  by hook name; every other entry is left alone, and nothing needs trusting).
+  After selecting `rtk`, run `rtk init -g` once: Claude's rtk instruction imports
+  `~/.claude/RTK.md`, which only that command creates. agy has its own section
+  below, *Hooks on agy*.
 - **Claude profiles:** `piste.agents.claudeProfiles.<name> = "<preset>"`
   renders a `kind = "claude-profile"` preset to `~/.claude/profiles/<name>.json`
   for `claude --settings`.
@@ -60,6 +66,174 @@ selecting `rtk`, run `rtk init -g` once: Claude's rtk instruction imports
   `openai-bundled` and `openai-primary-runtime` marketplaces: browser,
   documents, pdf and the rest) are `tolerated` in every zone, and `sync --user --prune`
   leaves them.
+
+## Antigravity (`agy`)
+
+`antigravity` is a third harness, off by default: a host gets it with
+`piste.agents.targets = [ "claude" "codex" "antigravity" ]`. The default stays
+claude + codex, so a host that doesn't list it gets nothing for it, whatever
+its presets say (a preset's own `targets` is intersected with the host's).
+
+| What | Where it lands |
+|---|---|
+| skills | `~/.agents/skills/<name>`, the links Codex uses (agy reads that folder) |
+| instructions | the managed block of `~/.gemini/GEMINI.md`; imports are inlined at build time, since agy's import syntax (`@[label](path)`) differs |
+| hooks | one owned entry, `piste-harness`, in `~/.gemini/config/hooks.json` (see *Hooks on agy*) |
+| roles | `~/.gemini/config/agents/<name>/agent.md` (see *Roles*) |
+| MCP servers | `agy mcp add`, for servers that name `antigravity` (see *MCP servers*) |
+
+`piste agents sync --user` writes the hooks entry; `piste switch` the rest.
+Commands (slash commands) aren't wired for agy: a preset that routes one there
+fails the build instead of skipping it. A hook that doesn't list `antigravity`
+in its `targets` is skipped for agy.
+
+## Hooks on agy
+
+agy has its own event and answer shapes, so each hook runs through
+`agy-adapter`. It turns agy's camelCase event (`toolCall.name` `run_command`,
+`read_file`, `edit_file`, …) into the Claude shape the shared scripts read, and
+their answer back:
+
+- a deny (or ask) is exit 0 with `{"decision":"deny","reason":…}`;
+- an rtk rewrite is an `overwrite` of `CommandLine` with no decision, so agy
+  keeps its own permission flow for the new command;
+- no opinion is `{}`.
+
+What differs from Claude and Codex:
+
+- **Only `preToolUse` hooks** can target agy; naming `antigravity` on another
+  event fails the build.
+- **Tool names.** A hook's matcher is written with Claude's names and the
+  resolver maps each to agy's (`Bash` → `run_command`, `Read` → `read_file` and
+  `view_file`, `Grep` → `grep_search`, `Edit`, `Write`, `MultiEdit` likewise);
+  agy's file-tool names vary between builds, so each Claude tool lists all the
+  names seen. A matcher naming a Claude tool with no mapping fails the build.
+- **`NotebookEdit` has no agy tool.** `guard-edit` lists it, and on agy the
+  entry covers the other edit tools only (a matcher of nothing but
+  `NotebookEdit` isn't rendered for agy). agy has no notebook tool to guard.
+- **Only the tools in the adapter's table** reach the hook; a call to any other
+  agy tool is no opinion and the hook isn't run.
+
+Two limits to know:
+
+- **agy fails open.** A user hook that errors, times out, exits non-zero,
+  prints something agy can't parse, or whose binary is missing does not block
+  the call; only a valid `deny` does (agy's organization-required hooks fail
+  closed, a user's don't). So the guard on agy is an accident guard, as it is
+  elsewhere, and weaker in that a broken install silently allows everything.
+  `piste agents check` reports the entry as `missing` or `stale`, which is the
+  only signal. The adapter itself always exits 0 and notes on stderr why it had
+  no opinion.
+- **The hook sees every agy session.** `piste-harness` is in the user-level
+  file, so it runs for the main agent, every subagent and any custom agent. A
+  role's own guard is scoped to that role instead (see *Roles*).
+
+## Roles
+
+Roles (agents) are written once, in a neutral format, and rendered for every
+harness the host targets. A role is a file `agents/<name>.md` inside a zone's agents folder (in an
+overlay, `agents/agents/<name>.md`; in the engine, `agents/agents/<name>.md` of
+the checkout), and a preset lists it by name under `agents = [ … ]`. The engine's `subagents` preset has two,
+`implementer` and `adversarial-reviewer`; a host gets them for each harness it
+targets, which now includes Codex and, if listed, agy.
+
+```markdown
+---
+name: reviewer                 # == the file name
+description: Reviews a change; read-only, evidence-backed findings.
+writes: false                  # false: read-only, as far as each harness allows
+tier: heavy                    # max | heavy | medium | light, from tiers.toml
+default-provider: codex        # claude | codex | antigravity (default claude)
+paseo-only: false              # true: no native agent (default false)
+guard: none                    # the only value; leaves the role guard off
+claude:                        # optional per-harness keys, written as they are
+  color: red
+---
+The prompt.
+```
+
+`name`, `description`, `writes` and `tier` are required (`writes` must be
+`true` or `false`); `default-provider`, `paseo-only` and `guard` are optional.
+Any other top-level key, a tier or provider not in the lists above, or a name
+that differs from the file name fails the build.
+
+The frontmatter is a YAML subset: `key: value` (plain or quoted), `[a, b]`
+lists, and one level of `claude:` / `codex:` / `antigravity:` sections. Block
+scalars, anchors and deeper nesting are refused. A file with neither `writes`
+nor `tier` is a Claude agent from before roles: it is linked as written, for
+Claude only, and a preset that reaches it for Codex or agy fails the build.
+
+What each harness gets:
+
+| | Claude | Codex | agy |
+|---|---|---|---|
+| file | `~/.claude/agents/<n>.md` | `~/.codex/agents/<n>.toml` (subagent) and `~/.codex/<n>.config.toml` (profile) | `~/.gemini/config/agents/<n>/`, one store directory linked whole: `agent.md`, plus `hooks.json` beside it for a guarded role |
+| start it | `claude --agent <n>` | `codex --profile <n>` | `agy --agent <n>` |
+| model | the tier's `model` and `effort` | `model` and `model_reasoning_effort` | `model` from the tier's `agent-model` |
+| `writes: false` | `disallowedTools: Write, Edit, NotebookEdit` | profile: `sandbox_mode = "read-only"`; subagent: nothing (below) | `tools:` without `edit_file` and `write_file` |
+| role guard | the agent's own `PreToolUse` Bash hook | none (below) | the agent's own `hooks.json`, through `agy-adapter` |
+
+- **Tiers.** A role names a tier, never a model. The engine's
+  `agents/tiers.toml` maps each tier to a Claude model alias (`max` and `heavy`
+  opus, `medium` sonnet, `light` haiku); Codex and agy have no entry, so they
+  inherit the session's model. Your zone replaces entries with its own
+  `agents/tiers.toml` (one per zone); an entry is replaced whole, so give it
+  every key you want:
+
+  ```toml
+  [heavy.codex]
+  model = "gpt-6.3-astra"
+  effort = "high"
+  [heavy.antigravity]
+  model = "gemini-4-neon-high"   # for `agy --model` and Paseo
+  agent-model = "pro"            # what the agent file can say
+  ```
+
+  An entry has `model`, `effort` and (agy) `agent-model`, under a harness named
+  `claude`, `codex` or `antigravity`; anything else, or a role whose tier is
+  missing from the table, fails the build. **agy's two model values:** an agent
+  file takes `inherit`, `pro` or `flash` only (agy 1.6.1 drops an agent with
+  any other value; piste doesn't check it), so the exact model goes in `model`,
+  which only `agy --model` and Paseo use.
+- **Precedence.** For a rendered file, a key in the role's per-harness section
+  (`claude:`, `codex:`, `antigravity:`) wins over the tier's value, which wins
+  over nothing. A zone's tier entry wins over the engine's. A zone's role of an
+  engine role's name replaces it, with a build warning; two roles of that name
+  in the zone's sources are an error.
+- **`paseo-only: true`** renders nothing native: the role exists only in the
+  export. `default-provider` doesn't change what is rendered; it is the
+  provider the export suggests for the role.
+- **The export,** `~/.config/piste-agents/roles.json` (also
+  `config.piste.agents.resolved.roles.export` in Nix), is written when the host
+  selects at least one role. It has `version`, every selected role (name,
+  description, writes, tier, default-provider, paseo-only, guard, body,
+  source), the tier table and the warnings, for a Paseo profile generator to
+  read. `guard` there is `writer`, `read-only` or `none`.
+- **In a project.** `piste agents add` refuses a role for Claude and Codex (its
+  tier's model and role guard need the user-scope renderer) and renders no agent
+  for agy; Claude-style agents still work.
+
+## Read-only and guard limits, per harness
+
+A role's guard and read-only form are as strong as each harness lets them be.
+None of it is a sandbox.
+
+| | Claude | Codex | agy |
+|---|---|---|---|
+| read-only role, edit tools | removed (`disallowedTools`) | the profile runs in a read-only sandbox; **the subagent can't be made read-only**: Codex ignores `sandbox_mode` in agent files | removed (`tools:`) |
+| role guard (writer: push, PR actions, deploys, switches; read-only: the common write forms too) | yes | **none**: Codex agent files carry no per-role hook; only the global `guard` hooks apply | yes, through the adapter; fails open |
+| global `guard` hooks | Bash, Read/Grep, edit tools | Bash only (no Read/Grep tools; edits through `apply_patch` aren't covered) | Bash, Read/Grep, edit tools; fails open |
+| edits to a main checkout listed in `~/.config/piste/protected-checkouts` | blocked | not covered | blocked |
+
+- **The role guard** (`agents/hooks/role-guard.sh`, one script for Claude and
+  agy) blocks, for a role that writes, push, PR actions, deploys and switches,
+  and for one that doesn't, the common write forms as well: redirects to files,
+  `tee`, `sed -i`, `rm`/`mv`/`cp`, git writes, applies. The shell stays open
+  for tests and greps. `guard: none` leaves it off (a role that merges or
+  releases).
+- So on Codex a writer role has only the global guard, and a read-only
+  subagent can still edit through its shell and `apply_patch`; use its profile
+  (`codex --profile <name>`) when read-only matters.
 
 ## Third-party skills, plugins and marketplaces
 
@@ -207,6 +381,12 @@ harnesses = ["claude-code"]
 hosts = ["jane-mac"]                   # only on these machines
 ```
 
+A server may also name `antigravity` (agy). `piste mcp` then runs
+`agy mcp add` / `agy mcp remove` and reads `~/.gemini/config/mcp_config.json`
+to compare; a manifest that names no antigravity server never mentions agy.
+agy keeps a `${VAR}` in a header or env value as written, and its docs don't
+say it expands it, so check a `bearerEnv` server from agy before relying on it.
+
 ```bash
 piste mcp check                # report missing, drifted and prunable servers; non-zero if any
 piste mcp sync                 # add missing servers, re-add drifted ones (remove + add)
@@ -231,7 +411,9 @@ the names of drifted fields, never their values.
   `retired` list, and servers it declares for another host or harness. A
   server declared nowhere is listed as *undeclared* and left alone; plugin and
   claude.ai connector servers are never touched. To retire a server, move its
-  name from `[[mcp]]` to `[retired] mcp`.
+  name from `[[mcp]]` to `[retired] mcp`. agy is reconciled while a server
+  names `antigravity`, and also while its `mcp_config.json` still holds a
+  server the manifest retires or declares, so its last one can be pruned.
 - Per-harness environment goes in `[mcp.harnessEnv.<harness>]`; a leading `~/`
   in `command` or `args` expands to the home directory.
 - Nix-packaged servers come from the engine's `mcp-servers-nix` input, exposed

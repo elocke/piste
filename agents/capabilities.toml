@@ -34,8 +34,41 @@ type = "composed"
 # instructions/include/codex/<file> (or include/<file>) at build time.
 inline_imports = true
 
-# Deliberately absent: codex.agents, codex.commands.
-# Codex uses features.child_agents_md / CODEX.md, a different mechanism.
+# Antigravity (agy 1.6.1) reads the shared ~/.agents/skills, so its skills land
+# on the same paths as Codex's (one link serves both). Its global instructions
+# are ~/.gemini/GEMINI.md. Its import syntax is `@[label](path)`, not `@file`,
+# so imports are inlined at build time, as for Codex. Hooks are one owned entry
+# in its hooks file (below); roles render as custom agents (below); commands are
+# not wired: routing one there is an error, not a silent skip.
+[antigravity.skills]
+path = ".agents/skills/{name}"
+type = "dir"
+
+[antigravity.instructions]
+path = ".gemini/GEMINI.md"
+type = "composed"
+inline_imports = true
+
+# Roles (<zone folder>/agents/<name>.md, i.e. agents/agents/<name>.md in the engine, in the neutral format, lib/agent-roles.nix) render
+# to a Claude agent (claude.agents), a Codex subagent and a Codex profile for
+# `codex --profile <name>` (codex.agents, codex.profiles), and an agy custom
+# agent in its own folder, with the role guard's hooks.json beside it
+# (antigravity.agents). Codex has no commands.
+[codex.agents]
+path = ".codex/agents/{name}.toml"
+type = "file"
+
+[codex.profiles]
+path = ".codex/{name}.config.toml"
+type = "file"
+
+[antigravity.agents]
+path = ".gemini/config/agents/{name}/agent.md"
+hooks = ".gemini/config/agents/{name}/hooks.json"
+type = "file"
+#
+# A new harness is added by data: a constant in cli/internal/agents/canon, an
+# entry in lib/agents.nix's knownHarnesses, and a table here.
 
 # Hooks (agents/hooks.toml). Claude: a generated local plugin (the carrier),
 # so settings.json is never edited. Codex: owned entries in
@@ -47,3 +80,9 @@ marketplace = "piste-local"
 
 [codex.hooks]
 path = ".codex/hooks.json"
+
+# Antigravity (agy): its hooks file is keyed by hook name, so piste owns one
+# entry ("piste-harness") and leaves the rest alone. preToolUse hooks only, run
+# through hooks/agy-adapter.py. agy fails open when a hook errors.
+[antigravity.hooks]
+path = ".gemini/config/hooks.json"

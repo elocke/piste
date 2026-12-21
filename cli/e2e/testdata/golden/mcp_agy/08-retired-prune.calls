@@ -1,0 +1,5 @@
+claude mcp list
+codex mcp list --json
+codex mcp list --json
+codex mcp add only-codex -- x
+agy mcp remove tool
