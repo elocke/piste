@@ -170,3 +170,26 @@ func TestAgyCheckRows(t *testing.T) {
 		t.Fatalf("edited: %s", s)
 	}
 }
+
+func TestAgySyncMovesTheOwnedEntryWhenTheTargetMoves(t *testing.T) {
+	e := newEnv(t)
+	e.write(".gemini/config/hooks.json", agyForeign)
+	e.syncAgy(agyManifest(t, agyGroup))
+	// capabilities.toml moves antigravity.hooks: the entry follows, and the
+	// old file keeps only what piste never owned.
+	moved := agyManifest(t, agyGroup)
+	moved.Raw.Get("hooks").(*Obj).Get("antigravity").(*Obj).Set("target", ".gemini/hooks.json")
+	if n := e.syncAgy(moved); n != 0 {
+		t.Fatalf("%d failures: %s", n, e.errw.String())
+	}
+	old := e.agyFile(t)
+	if old.Has("piste-harness") || !old.Has("on-stop") {
+		t.Fatalf("old file after the move: %s", e.read(".gemini/config/hooks.json"))
+	}
+	if !parse(t, e.read(".gemini/hooks.json")).(*Obj).Has("piste-harness") {
+		t.Fatalf("new file has no owned entry: %s", e.read(".gemini/hooks.json"))
+	}
+	if got := getS(e.ledgerObj(), "antigravity_target"); got != ".gemini/hooks.json" {
+		t.Fatalf("ledger target %q", got)
+	}
+}

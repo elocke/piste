@@ -27,6 +27,7 @@ changes in with it isn't released.
 ### Upgrading
 - A host with the `subagents` preset now gets `implementer` and `adversarial-reviewer` for every harness it targets, so a host that targets Codex (the default) gains `~/.codex/agents/<name>.toml` and `~/.codex/<name>.config.toml`, and one that targets `antigravity` gets `~/.gemini/config/agents/<name>/`. For Claude they behave as before (same tools and guard; the model now comes from `agents/tiers.toml`), with the guard run through `~/.local/share/piste-agents/hooks/bin/role-guard`. Nothing to change in an overlay; the Codex files appear on the next `piste switch`.
 - `piste agents add` in a project refuses a role-format agent (one with `writes` or `tier`) for Claude and Codex: roles render only at user scope, from a preset. An overlay agent in the old Claude format (no `writes` or `tier`) works as before, for Claude only.
+- A project whose `.agents/agents.toml` uses `shared:agent/implementer` or `shared:agent/adversarial-reviewer` (roles now) still syncs: `piste agents sync` skips that entry with a warning and removes the `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` an earlier sync wrote. Drop the `[[use]]` entry, and select the `subagents` preset on the host to get the agent at user scope.
 
 ## v0.3.0 (2026-12-20)
 - Gemini CLI is replaced by its successor, the Google Antigravity CLI (`agy`, 1.6.1), in the default package set; Google is retiring Gemini CLI. The `gemini-cli-nix` input is gone.

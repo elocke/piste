@@ -84,6 +84,33 @@ class Guard(unittest.TestCase):
             out = answer(run_adapter(event(tool, self.cwd, **args), self.child))
             self.assertEqual(out.get("decision"), "deny", tool)
 
+    def test_dotenv_glob_in_a_grep_includes_list_is_denied(self):
+        # grep_search takes Includes as a list of globs: each one is checked.
+        for includes in ([".env"], ["*.py", ".env.local"]):
+            out = answer(run_adapter(event("grep_search", self.cwd, SearchPath=str(self.cwd), Includes=includes, Query="KEY"), self.child))
+            self.assertEqual(out.get("decision"), "deny", includes)
+
+    def test_grep_includes_list_without_dotenv_gets_no_opinion(self):
+        out = answer(run_adapter(event("grep_search", self.cwd, SearchPath=str(self.cwd), Includes=["*.py", "*.md"], Query="KEY"), self.child))
+        self.assertEqual(out, {})
+
+    def test_shell_command_is_guarded_in_run_commands_cwd(self):
+        # The session cwd is a scratch dir; Cwd is the repo whose work would be lost.
+        repo = self.cwd / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("one\n")
+        subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "a"], check=True)
+        (repo / "a.txt").write_text("uncommitted\n")
+        scratch = self.cwd / "scratch"
+        scratch.mkdir()
+        out = answer(run_adapter(event("run_command", scratch, CommandLine="git checkout -- .", Cwd=str(repo)), self.child))
+        self.assertEqual(out.get("decision"), "deny")
+        # without Cwd (agy 1.6.1's run_command has none), the session cwd is used
+        out = answer(run_adapter(event("run_command", repo, CommandLine="git checkout -- ."), self.child))
+        self.assertEqual(out.get("decision"), "deny")
+
     def test_template_env_read_is_allowed(self):
         out = answer(run_adapter(event("read_file", self.cwd, Path=".env.example"), self.child))
         self.assertEqual(out, {})

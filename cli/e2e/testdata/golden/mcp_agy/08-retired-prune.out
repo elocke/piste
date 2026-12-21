@@ -1,0 +1,5 @@
+claude-code: nothing to change (0 managed servers)
+codex: added only-codex
+antigravity: pruning tool (retired in the manifest)
+antigravity: pruned tool
+antigravity: undeclared, left alone: mine. Declare it, add it to `retired`, or remove it by hand.

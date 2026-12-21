@@ -18,6 +18,8 @@ grep '^agy mcp remove old$' out/04-prune-apply.calls
 ! grep 'antigravity' out/06-no-agy.out
 ! grep 'antigravity' out/06-no-agy.err
 ! grep 'agy' out/06-no-agy.calls
+grep 'antigravity: tool would be pruned' out/07-retired-check.out
+grep '^agy mcp remove tool$' out/08-retired-prune.calls
 cmpworkdir $WORK/out $GOLDEN/mcp_agy
 
 -- fakebin/fake.py --
@@ -64,6 +66,12 @@ GW_TOKEN=x run 05-sync mcp sync
 # A manifest with no antigravity server: agy is not mentioned, not called.
 cp $WORK/fx/agents-no-agy.toml "$H/src/personal/agents/agents.toml"
 run 06-no-agy mcp check
+# The only antigravity server is retired: agy is still reconciled (from what
+# its mcp_config.json holds), so --prune removes it.
+cp $WORK/fx/agents-agy-retired.toml "$H/src/personal/agents/agents.toml"
+cp $WORK/fx/mcp_config-tool.json "$H/.gemini/config/mcp_config.json"
+run 07-retired-check mcp check
+run 08-retired-prune mcp sync --prune --apply
 exit 0
 -- fx/agents.toml --
 retired = ["old"]
@@ -103,6 +111,19 @@ name = "only-codex"
 transport = "stdio"
 command = "x"
 harnesses = ["codex"]
+-- fx/agents-agy-retired.toml --
+retired = ["tool"]
+
+[[mcp]]
+name = "only-codex"
+transport = "stdio"
+command = "x"
+harnesses = ["codex"]
+-- fx/mcp_config-tool.json --
+{"mcpServers": {
+  "tool": {"disabled": false, "command": "/h/bin/tool", "args": ["--flag"]},
+  "mine": {"disabled": false, "command": "node", "args": ["/x.js"]}
+}}
 -- fx/mcp_config.json --
 {"mcpServers": {
   "gw": {"disabled": false, "serverUrl": "https://old.example/mcp", "headers": {"Authorization": "Bearer literal"}},

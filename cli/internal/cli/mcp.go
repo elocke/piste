@@ -29,15 +29,24 @@ func init() { register("mcp", newMCP) }
 var syncable = []string{"claude-code", "codex"}
 
 // syncableFor is the harnesses to reconcile for these servers: Claude Code and
-// Codex always, Antigravity only when a server names it (a host that doesn't
-// target agy never hears of it, and agy need not be installed).
-func syncableFor(servers []mcp.Server) []string {
+// Codex always; Antigravity when a server names it, or when agy's own
+// mcp_config.json (agyNames) still holds a server the manifest retires or
+// declares, so --prune can remove it after its last agy server is gone. A
+// host that never used agy doesn't hear of it, and agy need not be installed.
+func syncableFor(servers []mcp.Server, retired map[string]bool, agyNames func() []string) []string {
 	out := append([]string(nil), syncable...)
+	declared := map[string]bool{}
 	for _, s := range servers {
+		declared[s.Name] = true
 		for _, h := range s.Harnesses {
 			if h == "antigravity" {
 				return append(out, h)
 			}
+		}
+	}
+	for _, n := range agyNames() {
+		if retired[n] || declared[n] {
+			return append(out, "antigravity")
 		}
 	}
 	return out
@@ -290,6 +299,14 @@ func agyConfig() string {
 // agyOwned is every server in agy's user mcp_config.json. A missing file is
 // no servers; a file that doesn't parse is an error, not an empty set.
 func (a *App) agyOwned() (map[string]mcp.Def, error) {
+	out, err := readAgyOwned()
+	if err != nil {
+		return nil, a.clickErr(agyConfig() + " is not valid JSON")
+	}
+	return out, nil
+}
+
+func readAgyOwned() (map[string]mcp.Def, error) {
 	out := map[string]mcp.Def{}
 	b, err := os.ReadFile(agyConfig())
 	if err != nil {
@@ -302,7 +319,7 @@ func (a *App) agyOwned() (map[string]mcp.Def, error) {
 		MCPServers map[string]map[string]any `json:"mcpServers"`
 	}
 	if err := json.Unmarshal(b, &data); err != nil {
-		return nil, a.clickErr(agyConfig() + " is not valid JSON")
+		return nil, err
 	}
 	for n, e := range data.MCPServers {
 		out[n] = mcp.AgyDef(e)
@@ -513,7 +530,18 @@ func (a *App) plans(servers []mcp.Server, retired map[string]bool, host string) 
 		declared[s.Name] = true
 	}
 	var out []harnessPlan
-	for _, h := range syncableFor(servers) {
+	agyNames := func() []string {
+		owned, err := readAgyOwned()
+		if err != nil {
+			return nil // unreadable: agy stays out unless a server names it
+		}
+		var names []string
+		for n := range owned {
+			names = append(names, n)
+		}
+		return names
+	}
+	for _, h := range syncableFor(servers, retired, agyNames) {
 		var desired []mcp.Server
 		for _, s := range mcp.ServersFor(servers, h, host) {
 			desired = append(desired, s.Expanded(home))

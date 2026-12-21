@@ -1,4 +1,5 @@
-# Roles: the neutral agent format (agents/<name>.md in a zone source) and its
+# Roles: the neutral agent format (agents/agents/<name>.md in the engine or an
+# overlay, i.e. agents/<name>.md under a zone source's folder) and its
 # renderers for Claude Code, Codex and Antigravity (agy). Pure: the resolver
 # (lib/agents.nix) calls it; nothing here touches $HOME.
 #
@@ -152,6 +153,11 @@ let
   # --- the role guard ----------------------------------------------------------
 
   # The tools each harness's best-effort read-only / writer form allows.
+  # agy: the names agy 1.6.1 uses (read_file, edit_file, write_file; checked
+  # live, as a role and as the default agent). Only these: agy's docs warn an
+  # unknown tool name may hang the agent, so the other builds' aliases
+  # (view_file, write_to_file, ...) that agy-adapter.py and the hook matchers
+  # accept are not listed here. A new agy build is checked against this list.
   claudeEditTools = "Write, Edit, NotebookEdit";
   agyReadTools = [ "read_file" "run_command" "manage_task" "search_web" ];
   agyWriteTools = [ "read_file" "edit_file" "write_file" "run_command" "manage_task" "search_web" ];
@@ -162,7 +168,7 @@ in
 rec {
   inherit tierNames providers guardScript guardBin;
 
-  # Is this agents/<name>.md a role (the neutral format)?
+  # Is this agents/agents/<name>.md a role (the neutral format)?
   isRole =
     text:
     let
@@ -320,9 +326,16 @@ rec {
       let
         agentFile = at caps.antigravity.agents.path;
         hooksFile = at caps.antigravity.agents.hooks;
+        # Both files go in one store directory, linked whole (dir): agy reads
+        # the agent's `./hooks.json` relative to the agent file, and through
+        # per-file links into the store that would depend on agy not
+        # resolving the link first (agy 1.6.1 doesn't; the layout holds
+        # either way).
+        dir = dirOf agentFile;
       in
       [
         {
+          inherit dir;
           target = agentFile;
           content = markdown (
             overlayKvs (
@@ -339,6 +352,7 @@ rec {
         }
       ]
       ++ lib.optional guarded {
+        inherit dir;
         target = hooksFile;
         # agy's hooks file, keyed by hook name; the guard runs through
         # agy-adapter.py, like the global hooks. agy fails open on a hook error.

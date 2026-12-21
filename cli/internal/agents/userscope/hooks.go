@@ -419,6 +419,31 @@ func readAgyHooks(path string) (*Obj, error) {
 	return o, nil
 }
 
+// dropAgyEntry removes the entry piste owned in an agy hooks file it no
+// longer targets; the rest of that file is left as it is.
+func dropAgyEntry(path, home, name string, dryRun bool, out io.Writer) error {
+	if err := guardTarget(path, home); err != nil {
+		return err
+	}
+	data, err := readAgyHooks(path)
+	if err != nil {
+		return err
+	}
+	if !data.Has(name) {
+		return nil
+	}
+	data.Del(name)
+	verb := "removing"
+	if dryRun {
+		verb = "would remove"
+	}
+	fmt.Fprintf(out, "piste-agents: %s owned hook entry from %s (the target moved)\n", verb, path)
+	if dryRun {
+		return nil
+	}
+	return writeAtomic(path, encode(data, "  ")+"\n")
+}
+
 // syncAntigravity keeps the one entry piste owns in agy's hooks file: the
 // declared one (named by the manifest) is set to the declared groups, a
 // previously owned one that is no longer declared (or renamed) is removed, and
@@ -436,6 +461,13 @@ func syncAntigravity(spec *Obj, ledger *Obj, dryRun bool, out io.Writer, home st
 	path := filepath.Join(home, target)
 	if err := guardTarget(path, home); err != nil {
 		return err
+	}
+	// The target moved (capabilities.toml): the entry owned in the old file
+	// goes first, so it neither keeps firing there nor is forgotten.
+	if ownedName != "" && ownedTarget != "" && ownedTarget != target {
+		if err := dropAgyEntry(filepath.Join(home, ownedTarget), home, ownedName, dryRun, out); err != nil {
+			return err
+		}
 	}
 	data, err := readAgyHooks(path)
 	if err != nil {
