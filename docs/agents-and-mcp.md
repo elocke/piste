@@ -46,18 +46,40 @@ defined twice, or a preset naming something that would not deploy.
   (agy reads that folder); the composed instructions go into the managed block
   of `~/.gemini/GEMINI.md`, with imports inlined at build time because agy's
   import syntax (`@[label](path)`) differs; MCP servers that name
-  `antigravity` are added with `agy mcp add` (see below). Hooks and subagents
-  are not rendered for it yet: a hook that doesn't target it skips it, and
-  routing one there without a capabilities table is an error.
+  `antigravity` are added with `agy mcp add` (see below); hooks are described
+  under *Hooks*. Subagents are not rendered for it yet: a hook that doesn't
+  target it skips it, and routing one there without a capabilities table is an
+  error.
 - **Hooks** are declared in a zone's `hooks.toml` (an event, a tool matcher, a
   script in `hooks/`, the harnesses); a host gets one when a preset lists it
   under `hooks = [ … ]`. The engine has two presets of them, both opt-in:
   `guard` (a guard against destructive commands, dotenv reads and commits that
   leak a secret) and `rtk` (the rtk token-saving rewrite, its instruction, and
   the rtk binary on PATH). `piste agents sync --user` delivers them: Claude Code as a
-  local plugin, Codex as trusted entries in `~/.codex/hooks.json`. After
-selecting `rtk`, run `rtk init -g` once: Claude's rtk instruction imports
+  local plugin, Codex as trusted entries in `~/.codex/hooks.json`, agy as one
+  entry, `piste-harness`, in `~/.gemini/config/hooks.json` (agy keys that file
+  by hook name; every other entry is left alone, and nothing needs trusting).
+  After selecting `rtk`, run `rtk init -g` once: Claude's rtk instruction imports
 `~/.claude/RTK.md`, which only that command creates.
+- **Hooks on agy** run through `agy-adapter`, which turns agy's camelCase event
+  (`toolCall.name` `run_command`, `read_file`, `edit_file`, …) into the Claude
+  shape the shared scripts read, and their answer into agy's: a deny is exit 0
+  with `{"decision":"deny","reason":…}`, an rtk rewrite is an `overwrite` of
+  `CommandLine` with no decision (agy keeps its own permission flow for it), and
+  no opinion is `{}`. Only `preToolUse` hooks can target agy. A hook's matcher is
+  written with Claude's tool names and mapped to agy's.
+  - **Known gap: agy fails open.** A user hook that errors, times out, exits
+    non-zero, prints something agy can't parse, or whose binary is missing
+    does not block the call; only a valid `deny` does (agy's organization-required
+    hooks fail closed, a user's don't). So the guard on agy is an accident
+    guard, as it is elsewhere, and weaker in that a broken install silently
+    allows everything: `piste agents check` reports the entry as `missing` or
+    `stale`, which is the only signal. The adapter itself always exits 0 and
+    notes on stderr why it had no opinion.
+  - **The hook sees every agy session.** The `piste-harness` hook is in the
+    user-level file, so it runs for the main agent, every subagent and any
+    custom agent. agy does support hooks scoped to one custom agent (a `hooks:`
+    list in the agent file's frontmatter), but piste renders none yet.
 - **Claude profiles:** `piste.agents.claudeProfiles.<name> = "<preset>"`
   renders a `kind = "claude-profile"` preset to `~/.claude/profiles/<name>.json`
   for `claude --settings`.

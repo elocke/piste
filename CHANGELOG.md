@@ -19,7 +19,7 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
-- `antigravity` (the `agy` CLI) is a harness `piste.agents` can target, off by default (`piste.agents.targets` stays claude + codex): skills through the shared `~/.agents/skills`, the composed instructions in `~/.gemini/GEMINI.md`, and `piste mcp` servers that name `antigravity` added through `agy mcp add`. Hooks and subagents are not rendered for it yet.
+- `antigravity` (the `agy` CLI) is a harness `piste.agents` can target, off by default (`piste.agents.targets` stays claude + codex): skills through the shared `~/.agents/skills`, the composed instructions in `~/.gemini/GEMINI.md`, and `piste mcp` servers that name `antigravity` added through `agy mcp add`. The `guard` and `rtk` hooks reach it through an adapter for agy's event and answer shapes (one owned `piste-harness` entry in `~/.gemini/config/hooks.json`, written by `piste agents sync --user`); agy lets a call through when a hook errors, so the guard is an accident guard there (see docs/agents-and-mcp.md). Subagents are not rendered for it yet.
 
 ## v0.3.0 (2026-12-20)
 - Gemini CLI is replaced by its successor, the Google Antigravity CLI (`agy`, 1.6.1), in the default package set; Google is retiring Gemini CLI. The `gemini-cli-nix` input is gone.

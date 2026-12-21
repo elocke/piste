@@ -148,6 +148,39 @@ let
     '';
   hookBins = lib.listToAttrs (map (e: lib.nameValuePair e.bin (hookBin e)) hooks.entries);
 
+  # agy's hooks run through the adapter (agents/hooks/agy-adapter.py), which
+  # wraps the bin of the real hook. Only built when some hook reaches agy.
+  agyEntries = lib.filter (e: e.agyMatcher != null) (hooksFor "antigravity");
+  agyAdapterEntry = {
+    name = "agy-adapter";
+    source = "piste-agents";
+    rel = "hooks/${hooks.agyAdapterScript}";
+    script = hooks.agyAdapterScript;
+    bin = hooks.agyAdapterBin;
+  };
+  agyHookBins = lib.optionalAttrs (agyEntries != [ ]) {
+    ${hooks.agyAdapterBin} = hookBin agyAdapterEntry;
+  };
+  agyHookName = "piste-harness";
+  agyHooks = lib.foldl' (
+    acc: e:
+    acc
+    // {
+      ${e.eventName} = (acc.${e.eventName} or [ ]) ++ [
+        {
+          matcher = e.agyMatcher;
+          hooks = [
+            {
+              type = "command";
+              command = e.agyCommand;
+              inherit (e) timeout;
+            }
+          ];
+        }
+      ];
+    }
+  ) { } agyEntries;
+
   # PascalCase event -> matcher groups (entries sorted by hook name).
   hookGroups =
     h:
@@ -214,6 +247,11 @@ let
     codex = lib.optionalAttrs (lib.elem "codex" cfg.targets && hooksFor "codex" != [ ]) {
       target = hooks.codexTarget;
       hooks = hookGroups "codex";
+    };
+    antigravity = lib.optionalAttrs (lib.elem "antigravity" cfg.targets && agyEntries != [ ]) {
+      target = hooks.antigravityTarget;
+      name = agyHookName;
+      hooks = agyHooks;
     };
   };
 
@@ -353,7 +391,7 @@ in
         )
         // lib.mapAttrs' (
           name: drv: lib.nameValuePair "${hooks.hookBinDir}/${name}" { source = "${drv}/bin/${name}"; }
-        ) hookBins
+        ) (hookBins // agyHookBins)
         // lib.optionalAttrs (hooksManifest.claude != { }) {
           ".local/share/piste-agents/claude-marketplace".source = claudeMarketplace;
         }

@@ -2471,6 +2471,20 @@
         "agents-shared-presets: rtk is on PATH exactly when the rtk preset is selected";
       assert lib.assertMsg (lib.elem "rtk" (map lib.getName viaHook))
         "agents-shared-presets: rtk is not on PATH when a non-rtk preset lists the rtk-rewrite hook";
+      # An agy host gets the adapter's wrapper beside the hook wrappers, and the rtk
+      # instruction inlined (no @RTK.md import); a host without agy gets neither.
+      assert lib.assertMsg (
+        let
+          agyHost = presets: targets: agentHome [ { piste.agents = { enable = true; zone = "personal"; inherit presets targets; }; } ];
+          files = h: lib.attrNames h.config.home.file;
+          adapter = ".local/share/piste-agents/hooks/bin/agy-adapter";
+          withAgy = agyHost [ "base" "guard" "rtk" ] [ "claude" "codex" "antigravity" ];
+          noAgy = agyHost [ "base" "guard" "rtk" ] [ "claude" "codex" ];
+          agyBlock = (lib.findFirst (i: i.harness == "antigravity") null withAgy.config.piste.agents.resolved.instructions).block;
+        in
+        lib.elem adapter (files withAgy) && !(lib.elem adapter (files noAgy))
+        && has "Always prefix shell commands with `rtk`" agyBlock && !(has "@RTK.md" agyBlock)
+      ) "agents-shared-presets: agy host lacks the agy-adapter wrapper or the inlined rtk instruction, or a non-agy host has the wrapper";
       assert lib.assertMsg (lib.all (c: lib.elem "Bash(${c})" deny && lib.elem "Bash(${c} *)" deny) denied)
         "agents-shared-presets: .claude/settings.json lacks a deny rule";
       assert lib.assertMsg (lib.all (c: lib.elem "Bash(piste * ${c})" deny && lib.elem "Bash(piste * ${c} *)" deny) subs

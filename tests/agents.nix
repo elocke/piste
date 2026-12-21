@@ -229,11 +229,30 @@ in
       lib.all (l: l.harness != "antigravity") personalHost.links
       && lib.all (i: i.harness != "antigravity") personalHost.instructions
       && lib.all (l: l.harness != "antigravity") (workHost [ work ] [ "work" ]).links;
-    # Hooks are not rendered for Antigravity yet (its own ticket): a hook
-    # that names only claude and codex does not reach an agy host.
+    # A hook that names only claude and codex does not reach an agy host.
     hooksSkipAgy =
       (lib.head (hookHost [ "hooks-both" ] [ "claude" "antigravity" ]).hooks.entries).harnesses
       == [ "claude" ];
+    # A hook that targets agy reaches it: the Claude matcher becomes agy's tool
+    # names (NotebookEdit has none), the command runs the adapter around the
+    # same stable bin path, and the target is agy's hooks file.
+    hooksAgy =
+      let
+        h = (hookHost [ "hooks-agyguard" ] [ "claude" "antigravity" ]).hooks;
+        e = lib.head h.entries;
+      in
+      e.harnesses == [ "claude" "antigravity" ]
+      && e.agyMatcher == "run_command|read_file|view_file|grep_search"
+      && e.agyCommand == "\"$HOME/.local/share/piste-agents/hooks/bin/agy-adapter\" \"$HOME/.local/share/piste-agents/hooks/bin/guard\""
+      && e.timeout == 20
+      && h.antigravityTarget == ".gemini/config/hooks.json"
+      && h.agyAdapterBin == "agy-adapter";
+    # A matcher with no agy tool leaves nothing to render for agy.
+    hooksAgyNoTool =
+      (lib.head (hookHost [ "hooks-agynotebook" ] [ "antigravity" ]).hooks.entries).agyMatcher == null;
+    # agy-adapter handles preToolUse only, and an unmapped tool is named.
+    hooksAgyStop = throws (hookHost [ "hooks-agystop" ] [ "antigravity" ]).hooks;
+    hooksAgyBadMatcher = throws (hookHost [ "hooks-agybadmatcher" ] [ "antigravity" ]).hooks.entries;
     # Missing preset.
     unknownPreset = throws (agents.resolve {
       sources = [ shared ];

@@ -15,3 +15,35 @@ targets = ["claude", "codex"]
 
 [replaces]
 claude_plugins = ["old@market"]
+
+# Reaches agy: the matcher is mapped to agy's tool names; NotebookEdit has none.
+[[hook]]
+name = "agyguard"
+event = "preToolUse"
+matcher = "Bash|Read|Grep|NotebookEdit"
+script = "guard.sh"
+timeout = 20
+targets = ["claude", "antigravity"]
+
+# Only a tool agy lacks: nothing is rendered for agy.
+[[hook]]
+name = "agynotebook"
+event = "preToolUse"
+matcher = "NotebookEdit"
+script = "guard.sh"
+targets = ["antigravity"]
+
+# agy-adapter handles preToolUse only.
+[[hook]]
+name = "agystop"
+event = "stop"
+matcher = ""
+script = "guard.sh"
+targets = ["antigravity"]
+
+[[hook]]
+name = "agybadmatcher"
+event = "preToolUse"
+matcher = "Frobnicate"
+script = "guard.sh"
+targets = ["antigravity"]

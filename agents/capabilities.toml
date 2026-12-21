@@ -37,8 +37,9 @@ inline_imports = true
 # Antigravity (agy 1.6.1) reads the shared ~/.agents/skills, so its skills land
 # on the same paths as Codex's (one link serves both). Its global instructions
 # are ~/.gemini/GEMINI.md. Its import syntax is `@[label](path)`, not `@file`,
-# so imports are inlined at build time, as for Codex. Hooks, agents and
-# commands are not wired yet: routing one there is an error, not a silent skip.
+# so imports are inlined at build time, as for Codex. Hooks are one owned entry
+# in its hooks file (below); agents and commands are not wired yet: routing one
+# there is an error, not a silent skip.
 [antigravity.skills]
 path = ".agents/skills/{name}"
 type = "dir"
@@ -65,3 +66,9 @@ marketplace = "piste-local"
 
 [codex.hooks]
 path = ".codex/hooks.json"
+
+# Antigravity (agy): its hooks file is keyed by hook name, so piste owns one
+# entry ("piste-harness") and leaves the rest alone. preToolUse hooks only, run
+# through hooks/agy-adapter.py. agy fails open when a hook errors.
+[antigravity.hooks]
+path = ".gemini/config/hooks.json"
