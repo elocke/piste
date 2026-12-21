@@ -451,3 +451,33 @@ func TestCodexExecpolicyInt(t *testing.T) {
 	check(`"decision":"allow"}`, "git", "status")
 	check(`"decision":"prompt"}`, "git", "push", "origin", "main")
 }
+
+// Codex ignores sandbox_mode in agent files, so the renderer doesn't emit it,
+// even when the `codex:` section carries one.
+func TestCodexSubagentOmitsSandboxMode(t *testing.T) {
+	a := canon.Subagent{
+		Name: "rev",
+		Frontmatter: map[string]any{
+			"name": "rev", "description": "d",
+			"codex": map[string]any{"model": "m", "model_reasoning_effort": "high", "sandbox_mode": "read-only"},
+		},
+		Body: "Review.",
+	}
+	b, err := CodexSubagentTOML(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "name = 'rev'\ndescription = 'd'\nmodel = 'm'\nmodel_reasoning_effort = 'high'\ndeveloper_instructions = 'Review.'\n"
+	if string(b) != want {
+		t.Fatalf("got %q, want %q", b, want)
+	}
+}
+
+// A harness that isn't a known subagent target is rejected, naming the
+// harness and the known ones.
+func TestSubagentUnknownHarness(t *testing.T) {
+	_, err := Subagent("nope", canon.Subagent{Name: "x"})
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "(known: claude, claude-plugin, codex, hermes)") {
+		t.Fatalf("err = %v", err)
+	}
+}

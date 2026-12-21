@@ -206,6 +206,9 @@ in
       sources = [ shared personal ];
       preset = "badprofile";
     });
+    # A target that is not a known harness is an error naming it.
+    unknownTarget = throws (hookHost [ "base" ] [ "claude" "nope" ]);
+    knownHarnessesListed = agents.knownHarnesses == [ "claude" "codex" ];
     # Missing preset.
     unknownPreset = throws (agents.resolve {
       sources = [ shared ];

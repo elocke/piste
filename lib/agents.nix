@@ -55,6 +55,11 @@ in
 rec {
   inherit splitFrontmatter;
 
+  # The harnesses piste agents can target: the one list `resolve` checks a
+  # host's targets against. A new harness is added here, in capabilities.toml
+  # and in the Go canon constants (cli/internal/agents/canon).
+  knownHarnesses = [ "claude" "codex" ];
+
   # name -> "skills/<category>/<name>" for every owned skill in a source.
   ownedSkills =
     src:
@@ -510,6 +515,8 @@ rec {
       # the reverse. "shared" is allowed everywhere.
       zoneViolations = lib.filter (s: s.zone != "shared" && s.zone != zone) sources;
 
+      unknownTargets = lib.subtractLists knownHarnesses targets;
+
       capabilitySources = lib.filter (s: s.capabilities) sources;
       capabilities =
         if lib.length capabilitySources != 1 then
@@ -718,7 +725,9 @@ rec {
         }
       ) instrHarnesses;
     in
-    if zoneViolations != [ ] then
+    if unknownTargets != [ ] then
+      throw "piste.agents: unknown harness target(s) ${lib.concatStringsSep ", " unknownTargets}; known: ${lib.concatStringsSep ", " knownHarnesses}"
+    else if zoneViolations != [ ] then
       throw "piste.agents: ${zone} host resolves source(s) from another zone: ${
         lib.concatMapStringsSep ", " (s: "${s.name} (${s.zone})") zoneViolations
       }"
