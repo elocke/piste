@@ -153,6 +153,11 @@ let
   # --- the role guard ----------------------------------------------------------
 
   # The tools each harness's best-effort read-only / writer form allows.
+  # agy: the names agy 1.6.1 uses (read_file, edit_file, write_file; checked
+  # live, as a role and as the default agent). Only these: agy's docs warn an
+  # unknown tool name may hang the agent, so the other builds' aliases
+  # (view_file, write_to_file, ...) that agy-adapter.py and the hook matchers
+  # accept are not listed here. A new agy build is checked against this list.
   claudeEditTools = "Write, Edit, NotebookEdit";
   agyReadTools = [ "read_file" "run_command" "manage_task" "search_web" ];
   agyWriteTools = [ "read_file" "edit_file" "write_file" "run_command" "manage_task" "search_web" ];
