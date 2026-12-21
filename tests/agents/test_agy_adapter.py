@@ -19,9 +19,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-ADAPTER = ROOT / "agents/hooks/agy-adapter.py"
-GUARD = ROOT / "agents/hooks/piste-guard.py"
-RTK_HOOK = ROOT / "agents/hooks/rtk-rewrite.sh"
+# PISTE_HOOKS_DIR points at agents/hooks when the tests run away from the repo
+# (the Nix sandbox check copies tests/ and the hooks apart).
+HOOKS = Path(os.environ.get("PISTE_HOOKS_DIR", ROOT / "agents/hooks"))
+ADAPTER = HOOKS / "agy-adapter.py"
+GUARD = HOOKS / "piste-guard.py"
+RTK_HOOK = HOOKS / "rtk-rewrite.sh"
 
 
 def event(tool, cwd, **args):

@@ -1749,11 +1749,12 @@
     # The agent hooks (agents/hooks): piste-guard and the subagent guards. The
     # engine itself is tested in Go (checks.piste).
     checks.agents-hooks = pkgs.runCommand "check-agents-hooks" {
-      nativeBuildInputs = [ pkgs.python3 pkgs.git pkgs.gitleaks ];
+      nativeBuildInputs = [ pkgs.python3 pkgs.git pkgs.gitleaks pkgs.jq pkgs.bash pkgs.coreutils ];
     } ''
       cp -r ${../../tests/agents} tests
       chmod -R u+w tests
       patchShebangs tests/fakes
+      PISTE_HOOKS_DIR=${../../agents/hooks} PISTE_ROLES_DIR=${../../agents/agents} \
       PISTE_GUARD_PY=${../../agents/hooks/piste-guard.py} HOME=$TMPDIR \
         python3 -m unittest discover -s tests -v
       touch $out
