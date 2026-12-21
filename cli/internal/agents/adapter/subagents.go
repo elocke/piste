@@ -24,8 +24,9 @@ var pluginForbidden = []string{"hooks", "mcpServers", "permissionMode"}
 //   - claude-plugin: agents/<n>.md without hooks/mcpServers/permissionMode,
 //     and isolation only if "worktree"
 //   - codex: .codex/agents/<n>.toml with name, description,
-//     developer_instructions (the body), plus model / model_reasoning_effort /
-//     sandbox_mode from a `codex:` frontmatter section
+//     developer_instructions (the body), plus model / model_reasoning_effort
+//     from a `codex:` frontmatter section (Codex ignores sandbox_mode in
+//     agent files, so it isn't emitted)
 //
 // Hermes subagents are not rendered (rulesync generates Python plugins for
 // them; we don't port that).
@@ -73,7 +74,7 @@ func Subagent(harness string, a canon.Subagent) (Result, error) {
 		r.warn("hermes: subagent " + a.Name + " not rendered (Hermes subagents are profiles)")
 		return r, nil
 	}
-	return r, fmt.Errorf("subagents: unknown harness %q", harness)
+	return r, canon.UnknownHarness("subagents", harness)
 }
 
 // CodexSubagentTOML renders the Codex agent file. A multi-line body is a
@@ -84,7 +85,7 @@ func CodexSubagentTOML(a canon.Subagent) ([]byte, error) {
 		head["description"] = d
 	}
 	if sec, ok := a.Frontmatter["codex"].(map[string]any); ok {
-		for _, k := range []string{"model", "model_reasoning_effort", "sandbox_mode"} {
+		for _, k := range []string{"model", "model_reasoning_effort"} {
 			if v, ok := sec[k].(string); ok && v != "" {
 				head[k] = v
 			}
@@ -92,7 +93,7 @@ func CodexSubagentTOML(a canon.Subagent) ([]byte, error) {
 	}
 	// Stable key order: name, description, then the rest alphabetically.
 	var b strings.Builder
-	for _, k := range []string{"name", "description", "model", "model_reasoning_effort", "sandbox_mode"} {
+	for _, k := range []string{"name", "description", "model", "model_reasoning_effort"} {
 		v, ok := head[k]
 		if !ok {
 			continue

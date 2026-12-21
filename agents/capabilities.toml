@@ -34,8 +34,12 @@ type = "composed"
 # instructions/include/codex/<file> (or include/<file>) at build time.
 inline_imports = true
 
-# Deliberately absent: codex.agents, codex.commands.
-# Codex uses features.child_agents_md / CODEX.md, a different mechanism.
+# Deliberately absent: codex.agents, codex.commands. Codex does have custom
+# agents (the adapter renders .codex/agents/<name>.toml at project scope), but
+# no user-scope agents path is wired here yet, and Codex has no commands.
+#
+# A new harness is added by data: a constant in cli/internal/agents/canon, an
+# entry in lib/agents.nix's knownHarnesses, and a table here.
 
 # Hooks (agents/hooks.toml). Claude: a generated local plugin (the carrier),
 # so settings.json is never edited. Codex: owned entries in

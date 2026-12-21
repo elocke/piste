@@ -2,8 +2,9 @@
 # that fit any repo, so every zone can take them. Zone-specific agents live in
 # that zone's own preset, in its overlay.
 #
-# Claude only: Codex has no subagent capability (capabilities.toml), so this
-# can't share `base`'s targets. Hosts opt in by adding "subagents" to presets.
+# Claude only for now: the user-scope deploy has no codex.agents path yet
+# (capabilities.toml), so this can't share `base`'s targets. Hosts opt in by
+# adding "subagents" to presets.
 #
 # - adversarial-reviewer: opus + high effort. No edit tools (disallowedTools)
 #   and a Bash hook that blocks common write forms; Bash stays open for tests

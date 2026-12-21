@@ -25,6 +25,16 @@ const (
 	AgentsMD     = "agentsmd" // .agents/ + AGENTS.md, shared by Codex and others
 )
 
+// Harnesses is the one list of the harnesses the engine renders for. A new
+// harness gets its constant above and an entry here (and a table in
+// agents/capabilities.toml, and lib/agents.nix's knownHarnesses).
+var Harnesses = []string{Claude, ClaudePlugin, Codex, Hermes}
+
+// UnknownHarness is the error for a harness name not in Harnesses.
+func UnknownHarness(what, harness string) error {
+	return fmt.Errorf("%s: unknown harness %q (known: %s)", what, harness, strings.Join(Harnesses, ", "))
+}
+
 // Scope of a render.
 type Scope string
 
