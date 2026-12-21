@@ -7,6 +7,7 @@ it through agy-adapter.py (the role's own hooks.json).
 Run: python3 -m unittest discover -s tests/agents -p 'test_subagent_guards.py'"""
 
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -14,8 +15,10 @@ import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-AGENTS = ROOT / "agents" / "agents"
-GUARD = ROOT / "agents" / "hooks" / "role-guard.sh"
+# PISTE_HOOKS_DIR / PISTE_ROLES_DIR point at agents/hooks and agents/agents when
+# the tests run away from the repo (the Nix sandbox check).
+AGENTS = pathlib.Path(os.environ.get("PISTE_ROLES_DIR", ROOT / "agents" / "agents"))
+GUARD = pathlib.Path(os.environ.get("PISTE_HOOKS_DIR", ROOT / "agents" / "hooks")) / "role-guard.sh"
 # The guard kind each engine role gets (writes: true -> writer).
 KIND = {"adversarial-reviewer": "read-only", "implementer": "writer"}
 
