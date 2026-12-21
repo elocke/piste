@@ -167,7 +167,7 @@ What each harness gets:
 
 | | Claude | Codex | agy |
 |---|---|---|---|
-| file | `~/.claude/agents/<n>.md` | `~/.codex/agents/<n>.toml` (subagent) and `~/.codex/<n>.config.toml` (profile) | `~/.gemini/config/agents/<n>/agent.md`, plus `hooks.json` beside it for a guarded role |
+| file | `~/.claude/agents/<n>.md` | `~/.codex/agents/<n>.toml` (subagent) and `~/.codex/<n>.config.toml` (profile) | `~/.gemini/config/agents/<n>/`, one store directory linked whole: `agent.md`, plus `hooks.json` beside it for a guarded role |
 | start it | `claude --agent <n>` | `codex --profile <n>` | `agy --agent <n>` |
 | model | the tier's `model` and `effort` | `model` and `model_reasoning_effort` | `model` from the tier's `agent-model` |
 | `writes: false` | `disallowedTools: Write, Edit, NotebookEdit` | profile: `sandbox_mode = "read-only"`; subagent: nothing (below) | `tools:` without `edit_file` and `write_file` |
@@ -411,7 +411,9 @@ the names of drifted fields, never their values.
   `retired` list, and servers it declares for another host or harness. A
   server declared nowhere is listed as *undeclared* and left alone; plugin and
   claude.ai connector servers are never touched. To retire a server, move its
-  name from `[[mcp]]` to `[retired] mcp`.
+  name from `[[mcp]]` to `[retired] mcp`. agy is reconciled while a server
+  names `antigravity`, and also while its `mcp_config.json` still holds a
+  server the manifest retires or declares, so its last one can be pruned.
 - Per-harness environment goes in `[mcp.harnessEnv.<harness>]`; a leading `~/`
   in `command` or `args` expands to the home directory.
 - Nix-packaged servers come from the engine's `mcp-servers-nix` input, exposed
