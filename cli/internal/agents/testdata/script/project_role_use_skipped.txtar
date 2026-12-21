@@ -1,0 +1,75 @@
+# project_role_use_skipped: a project that `use`s an agent which has since
+# become a role (writes/tier; v0.3.0's shared:agent/implementer and
+# adversarial-reviewer) still syncs. The role is skipped with a warning
+# (roles render at user scope, from the subagents preset), and the rest of
+# the manifest renders. The copy an earlier sync wrote is removed like any
+# other item piste no longer renders.
+
+env ZR=--zone-root=shared=shared:$WORK/zone
+mkdir proj/.git
+cd proj
+
+# Before: implementer is a Claude-shaped agent, rendered into the project.
+exec piste agents sync $ZR
+stdout 'create +\.claude/agents/implementer\.md'
+exists .claude/agents/implementer.md
+
+# After the upgrade the zone's implementer is a role; the project adds a skill.
+cp ../role/implementer.md ../zone/agents/implementer.md
+cp ../role/agents.toml .agents/agents.toml
+exec piste agents sync $ZR
+stderr 'implementer is a role'
+stderr 'skipped'
+stdout 'create +\.agents/skills/alpha'
+! exists .claude/agents/implementer.md
+! exists .codex/agents/implementer.toml
+exists .agents/skills/alpha/SKILL.md
+
+exec piste agents sync $ZR
+stdout 'piste agents: up to date'
+
+# Adding a role to a project is still refused, as before.
+mkdir ../proj2/.git
+cd ../proj2
+! exec piste agents add shared:agent/implementer $ZR
+stderr 'implementer is a role'
+! exists .claude/agents/implementer.md
+
+-- zone/agents/implementer.md --
+---
+name: implementer
+description: Implements one task.
+---
+You implement one task.
+-- role/implementer.md --
+---
+name: implementer
+description: Implements one task.
+writes: true
+tier: medium
+---
+You implement one task.
+-- zone/skills/web/alpha/SKILL.md --
+---
+name: alpha
+description: Use when alpha things happen.
+---
+Alpha body.
+-- proj/.agents/agents.toml --
+zone = "personal"
+harnesses = ["claude", "codex"]
+
+[[use]]
+id = "shared:agent/implementer"
+-- role/agents.toml --
+zone = "personal"
+harnesses = ["claude", "codex"]
+
+[[use]]
+id = "shared:agent/implementer"
+
+[[use]]
+id = "shared:skill/alpha"
+-- proj2/.agents/agents.toml --
+zone = "personal"
+harnesses = ["claude", "codex"]
