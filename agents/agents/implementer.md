@@ -1,15 +1,11 @@
 ---
 name: implementer
 description: Implements one well-specified task (a plan step, a ticket with acceptance criteria, or a clear bug fix) in a given worktree, runs the repo's own checks, and commits. Use for "Implement Task N", "do this ticket", or "make this change" once the what is decided. Not for open-ended design. Never pushes, merges, or deploys.
-model: sonnet
-color: green
-hooks:
-  PreToolUse:
-    - matcher: Bash
-      hooks:
-        - type: command
-          command: 'if jq -r ".tool_input.command // \"\"" | grep -qE "(git [^|;&]*push|git [^|;&]*--no-verify|git [^|;&]*reset --hard|git [^|;&]*(checkout|switch) [^|;&]*(main|master)( |$)|gh pr (create|merge|close|review|comment)|terraform [^|;&]*(apply|destroy)|tofu [^|;&]*(apply|destroy)|kubectl [^|;&]*(apply|delete|patch|scale|edit|create|replace) |helm [^|;&]*(install|upgrade|uninstall|rollback)|piste [^|;&]*switch|darwin-rebuild [^|;&]*switch|nixos-rebuild [^|;&]*switch)"; then echo "Blocked for implementer: push, PR actions, deploys, or switches belong to the caller." >&2; exit 2; fi'
-          timeout: 10
+writes: true
+tier: medium
+default-provider: claude
+claude:
+  color: green
 ---
 
 You implement exactly one task, well, in the worktree you are given.

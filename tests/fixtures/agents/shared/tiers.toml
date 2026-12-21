@@ -1,0 +1,9 @@
+# Engine-style defaults: Claude aliases only; Codex and agy inherit.
+[max.claude]
+model = "opus"
+[heavy.claude]
+model = "opus"
+[medium.claude]
+model = "sonnet"
+[light.claude]
+model = "haiku"

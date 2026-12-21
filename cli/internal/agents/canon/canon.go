@@ -140,6 +140,15 @@ type Subagent struct {
 	Body        string
 }
 
+// IsRole reports whether the file is a role, the neutral agent format
+// (lib/agent-roles.nix): its frontmatter has writes or tier. piste.agents
+// renders roles at user scope; anything else is a Claude-style agent.
+func (a Subagent) IsRole() bool {
+	_, w := a.Frontmatter["writes"]
+	_, t := a.Frontmatter["tier"]
+	return w || t
+}
+
 // LoadSubagent reads an agents/<name>.md file.
 func LoadSubagent(path string) (Subagent, error) {
 	b, err := os.ReadFile(path)

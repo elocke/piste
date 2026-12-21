@@ -46,9 +46,23 @@ path = ".gemini/GEMINI.md"
 type = "composed"
 inline_imports = true
 
-# Deliberately absent: codex.agents, codex.commands. Codex does have custom
-# agents (the adapter renders .codex/agents/<name>.toml at project scope), but
-# no user-scope agents path is wired here yet, and Codex has no commands.
+# Roles (agents/<name>.md in the neutral format, lib/agent-roles.nix) render
+# to a Claude agent (claude.agents), a Codex subagent and a Codex profile for
+# `codex --profile <name>` (codex.agents, codex.profiles), and an agy custom
+# agent in its own folder, with the role guard's hooks.json beside it
+# (antigravity.agents). Codex has no commands.
+[codex.agents]
+path = ".codex/agents/{name}.toml"
+type = "file"
+
+[codex.profiles]
+path = ".codex/{name}.config.toml"
+type = "file"
+
+[antigravity.agents]
+path = ".gemini/config/agents/{name}/agent.md"
+hooks = ".gemini/config/agents/{name}/hooks.json"
+type = "file"
 #
 # A new harness is added by data: a constant in cli/internal/agents/canon, an
 # entry in lib/agents.nix's knownHarnesses, and a table here.

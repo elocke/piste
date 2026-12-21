@@ -1,17 +1,20 @@
-# Shared subagents: generic Claude Code custom agents (~/.claude/agents/<name>.md)
-# that fit any repo, so every zone can take them. Zone-specific agents live in
-# that zone's own preset, in its overlay.
+# Shared roles: generic agents that fit any repo, so every zone can take them.
+# Each is a role (agents/agents/<name>.md, the neutral format in
+# lib/agent-roles.nix), rendered for every harness the host targets: a Claude
+# agent, a Codex subagent + profile (`codex --profile <name>`), an agy custom
+# agent. Zone-specific roles live in that zone's own preset, in its overlay; a
+# zone role of the same name replaces the engine's (with a warning). Hosts opt
+# in by adding "subagents" to presets.
 #
-# Claude only for now: the user-scope deploy has no codex.agents path yet
-# (capabilities.toml), so this can't share `base`'s targets. Hosts opt in by
-# adding "subagents" to presets.
-#
-# - adversarial-reviewer: opus + high effort. No edit tools (disallowedTools)
-#   and a Bash hook that blocks common write forms; Bash stays open for tests
-#   and greps, so "read-only" is an accident guard, not a sandbox.
-# - implementer: writes in a given worktree, sonnet; its Bash hook blocks
-#   push/PR actions/deploys/switches (an accident guard, not a boundary).
-targets = ["claude"]
+# - adversarial-reviewer: heavy tier, read-only. Claude: no edit tools; agy: no
+#   edit tools; Codex profile: read-only sandbox (its subagent form can't be
+#   made read-only). The shell stays open for tests and greps, behind the
+#   read-only role guard (agents/hooks/role-guard.sh): an accident guard, not a
+#   sandbox.
+# - implementer: writes in a given worktree, medium tier; its writer role
+#   guard blocks push/PR actions/deploys/switches on Claude and agy (Codex: the
+#   global guard only).
+targets = ["claude", "codex", "antigravity"]
 
 agents = [
   "adversarial-reviewer",

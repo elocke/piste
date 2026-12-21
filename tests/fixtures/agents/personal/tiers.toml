@@ -1,0 +1,15 @@
+# The zone's table: replaces the shared entry per tier and harness.
+[heavy.claude]
+model = "claude-opus-5-5"
+[heavy.codex]
+model = "gpt-6.3-astra"
+effort = "high"
+[heavy.antigravity]
+model = "gemini-4-neon-high"
+agent-model = "pro"
+[medium.codex]
+model = "gpt-6.2-sol"
+effort = "medium"
+[medium.antigravity]
+model = "gemini-4-carbon-medium"
+agent-model = "flash"

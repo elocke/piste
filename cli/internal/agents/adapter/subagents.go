@@ -30,8 +30,15 @@ var pluginForbidden = []string{"hooks", "mcpServers", "permissionMode"}
 //
 // Hermes subagents are not rendered (rulesync generates Python plugins for
 // them; we don't port that).
+//
+// A role (canon.Subagent.IsRole) is refused: piste.agents renders it at user
+// scope with its tier's model and its role guard, which a project file can't
+// carry.
 func Subagent(harness string, a canon.Subagent) (Result, error) {
 	var r Result
+	if a.IsRole() && harness != canon.Hermes && harness != canon.Antigravity {
+		return r, fmt.Errorf("agent %s is a role (writes/tier): roles render at user scope, from a piste.agents preset (its tier's model and role guard), not into a project", a.Name)
+	}
 	switch harness {
 	case canon.Claude, canon.ClaudePlugin:
 		fm := map[string]any{}
@@ -74,7 +81,7 @@ func Subagent(harness string, a canon.Subagent) (Result, error) {
 		r.warn("hermes: subagent " + a.Name + " not rendered (Hermes subagents are profiles)")
 		return r, nil
 	case canon.Antigravity:
-		r.warn("antigravity: subagent " + a.Name + " not rendered (agy custom agents are not wired yet)")
+		r.warn("antigravity: subagent " + a.Name + " not rendered (agy custom agents come from roles at user scope)")
 		return r, nil
 	}
 	return r, canon.UnknownHarness("subagents", harness)

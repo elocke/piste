@@ -59,6 +59,12 @@ func (r *Registry) Meta(it *Item) Meta {
 		} else if len(dropped) > 0 {
 			m.Lossy = map[string][]string{canon.Codex: dropped, canon.Hermes: dropped}
 		}
+	case it.Agent != nil && it.Agent.IsRole():
+		// A role renders for every harness at user scope (lib/agent-roles.nix);
+		// a project can't take it (adapter.Subagent refuses).
+		fm = it.Agent.Frontmatter
+		m.Harnesses = []string{canon.Claude, canon.Codex, canon.Antigravity}
+		m.Requires = append(m.Requires, "user scope: a piste.agents preset")
 	case it.Agent != nil:
 		fm = it.Agent.Frontmatter
 		m.Harnesses = []string{canon.Claude, canon.Codex}
