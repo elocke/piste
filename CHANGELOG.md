@@ -33,6 +33,9 @@ changes in with it isn't released.
 - `piste agents add` in a project refuses a role-format agent (one with `writes` or `tier`) for Claude and Codex: roles render only at user scope, from a preset. An overlay agent in the old Claude format (no `writes` or `tier`) works as before, for Claude only.
 - A project whose `.agents/agents.toml` uses `shared:agent/implementer` or `shared:agent/adversarial-reviewer` (roles now) still syncs: `piste agents sync` skips that entry with a warning and removes the `.claude/agents/<name>.md` and `.codex/agents/<name>.toml` an earlier sync wrote. Drop the `[[use]]` entry, and select the `subagents` preset on the host to get the agent at user scope.
 
+## v0.3.1 (2026-12-21)
+- Inputs updated (flake.lock).
+
 ## v0.3.0 (2026-12-20)
 - Gemini CLI is replaced by its successor, the Google Antigravity CLI (`agy`, 1.6.1), in the default package set; Google is retiring Gemini CLI. The `gemini-cli-nix` input is gone.
 - Inputs updated (flake.lock): codex 0.179.0, claude-code 2.1.353, home-manager, nix-darwin and the rest. nixpkgs stays where v0.2.0 had it: on the next revision fresh-editor 0.5.11 fails its own tests.
