@@ -39,3 +39,5 @@ Unverified assumptions: …
 Checked and fine: one line
 ```
 At most 10 findings.
+
+When a quote or code block belongs to a bullet, indent it under that bullet so the list stays one list.

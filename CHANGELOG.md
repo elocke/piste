@@ -19,7 +19,8 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
-- Claude Code 2.1.354 (claude-code-nix input updated).
+- Claude Code 2.1.355 (claude-code-nix input updated).
+- The engine's `implementer` role gains three prompt additions and the `adversarial-reviewer` one, for Claude Opus 5.6 (per Anthropic's prompting guide): a short plan and progress updates, no needless check-ins (every hard rule stays), and keeping a quote or code block indented under its bullet.
 
 ## v0.4.0 (2026-12-21)
 - The Google Antigravity CLI (`agy`) is a harness `piste.agents` can target, off by default (`piste.agents.targets` stays claude + codex; add `"antigravity"` to a host's to opt in). It gets the skills through `~/.agents/skills`, the composed instructions in `~/.gemini/GEMINI.md`, and the roles below; `piste mcp` adds servers that name `antigravity` through `agy mcp add`.
