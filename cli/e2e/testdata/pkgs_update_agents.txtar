@@ -8,6 +8,7 @@
 env USER=jane
 exec sh mkremote.sh
 chmod 0755 $WORK/fakebin/nix
+chmod 0755 $WORK/fakebin/claude
 env PATH=$WORK/fakebin:$PATH
 cd $WORK/home/piste/overlays/mine
 
@@ -27,10 +28,13 @@ exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
 exec sh $WORK/release.sh
 cp agents/agents.toml $WORK/before.toml
 cp agents/agents.lock $WORK/before.lock
-rm $WORK/calls
+exec sh -c ': > $WORK/calls'
 
-# piste pkgs: the plan, read-only.
+# piste pkgs: the plan, read-only, with no prefetch: a skill's ref and commit,
+# not its narHash.
 exec piste pkgs
+! stdout 'narHash|prefetching'
+! grep '^nix prefetch' $WORK/calls
 stdout '(?m)^Agent pins:$'
 stdout '(?m)^would move:$'
 stdout '^  ~ skill one: ref: v1.0.0 -> v2.0.0; commit: '
@@ -41,9 +45,11 @@ cmp agents/agents.lock $WORK/before.lock
 
 # --dry-run: the same, and nothing written; the unreachable repo exits 1, as
 # it would for real.
-rm $WORK/calls
+exec sh -c ': > $WORK/calls'
 ! exec piste pkgs update --dry-run --only agents
 ! stderr .
+! stdout 'narHash|prefetching'
+! grep '^nix prefetch' $WORK/calls
 stdout '(?m)^would move:$'
 stdout '^  ~ skill one: ref: v1.0.0 -> v2.0.0; commit: '
 stdout '^  ~ skill newest: commit: '
@@ -67,6 +73,10 @@ stdout '^  ~ skill one: ref: v1.0.0 -> v2.0.0; commit: '
 stdout '(?m)^not reached, so left as locked:$'
 stdout '^Commit overlays/mine.s agents/agents.toml and agents/agents.lock once it works\.$'
 ! stdout 'Fetching'
+stdout '^  ~ skill one: .*; narHash: sha256-of-'
+grep '^nix prefetch' $WORK/calls
+# Nothing ran after the list of what needs an OK, so it is said once.
+! stdout '(?s)needs your OK.*needs your OK'
 grep '^ref    = "v2.0.0"$' agents/agents.toml
 ! grep '^nix flake update' $WORK/calls
 ! grep '^nh ' $WORK/calls
@@ -77,10 +87,12 @@ exec sh $WORK/same-commit.sh follows branch lost held
 ! exec sh $WORK/same-commit.sh newest
 
 # A whole run: inputs, then agents, then the build and the switch. The
-# unreachable repo doesn't stop it, and it exits 1.
+# unreachable repo doesn't stop it, and it exits 1. What needs an OK is said
+# again at the end, below the build's and the switch's output.
 exec sh $WORK/reset.sh
 ! exec piste pkgs update --yes
 stdout 'Switch complete!'
+stdout '(?s)needs your OK.*Switch complete!.*\n\nneeds your OK \(these run code, so only their name moves them\):\n  tool cli \(1\.0\.0, newest 1\.2\.0\)\n    https://www\.npmjs\.com/package/example-cli/v/1\.2\.0\n    \$ piste agents update --base \S+ cli\nCommit overlays'
 stdout '^Commit overlays/mine.s flake.nix, flake.lock, agents/agents.toml and agents/agents.lock once it works\.$'
 grep '(?s)nix flake update .*\nnix prefetch [0-9a-f]+\n.*nh home switch --dry .*\nhome-manager switch ' $WORK/calls
 
@@ -94,12 +106,95 @@ stdout 'Switch complete!'
 grep '^nh home switch --dry ' $WORK/calls
 cmp agents/agents.lock $WORK/before.lock
 
+# A prefetch that fails after the repo answered: that skill keeps its pin in
+# both files and is named with the reason, the rest moves, exit 1.
+exec sh $WORK/reset.sh
+exec sh -c 'cat $WORK/flaky.toml >> agents/agents.toml'
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+env PREFETCH_FAILS=text/flaky
+! exec piste pkgs update --only agents
+! stdout 'Agent pins: not updated'
+stdout '^  ~ skill one: ref: v1.0.0 -> v2.0.0; commit: '
+stdout '^  skill flaky \(v1\.0\.0\): prefetch https://github\.com/example/skills\.git@[0-9a-f]{40} \(text/flaky\): .*error: disk full'
+! stdout 'skill flaky: ref'
+grep '(?s)name   = "flaky".*ref    = "v1\.0\.0"' agents/agents.toml
+grep '(?s)name *= "flaky".*ref *= "v1\.0\.0"' agents/agents.lock
+# By hand, that failure still ends the update and writes nothing.
+cp agents/agents.lock $WORK/flaky.lock
+! exec piste agents update flaky --base $WORK/home/piste/agents/agents.base.toml
+stderr 'prefetch .*text/flaky.*'
+cmp agents/agents.lock $WORK/flaky.lock
+env PREFETCH_FAILS=
+
+# A plugin that isn't locked yet: a preview lists it with its marketplace and
+# doesn't install it anywhere; the real run reads its version from a scratch
+# install.
+exec sh $WORK/reset.sh
+exec sh $WORK/market.sh
+exec sh -c 'cat $WORK/market.toml >> agents/agents.toml'
+! exec piste pkgs update --dry-run --only agents
+stdout '^  \+ claude\.marketplace market$'
+stdout '^  \+ claude\.plugin tool@market$'
+! exists $WORK/claude.calls
+exec piste pkgs
+stdout '^  \+ claude\.plugin tool@market$'
+! exists $WORK/claude.calls
+! exec piste pkgs update --only agents
+stdout '^  \+ claude\.plugin tool@market$'
+grep '^plugin install tool@market' $WORK/claude.calls
+grep '^version *= "1\.0\.0"$' agents/agents.lock
+rm $WORK/claude.calls
+
+# A marketplace whose declaration changed since: its plugin moves with it, to a
+# version a preview doesn't look up.
+exec sh -c 'printf "ref = \"v2.0.0\"\n" >> agents/agents.toml'
+! exec piste pkgs update --dry-run --only agents
+stdout '^  ~ claude\.marketplace market: ref: none -> v2\.0\.0; commit: '
+stdout '^  ~ claude\.plugin tool@market: version: 1\.0\.0 -> read when it moves$'
+! exists $WORK/claude.calls
+
+-- fakebin/claude --
+#!/bin/sh
+echo "$*" >> "$WORK/claude.calls"
+mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
+printf '{"plugins": {"tool@market": [{"version": "1.0.0"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+-- flaky.toml --
+
+[[skill]]
+name   = "flaky"
+source = "github:example/skills"
+path   = "text/flaky"
+ref    = "v1.0.0"
+-- market.toml --
+
+[[claude.plugin]]
+id = "tool@market"
+
+[[claude.marketplace]]
+name   = "market"
+source = "github:example/market"
+-- market.sh --
+set -e
+cd "$WORK"
+git init -q --bare remotes/example/market.git
+git init -q work/market
+mkdir -p work/market/.claude-plugin
+echo '{}' > work/market/.claude-plugin/marketplace.json
+git -C work/market add .
+git -C work/market commit -qm one
+git -C work/market push -q "$WORK/remotes/example/market.git" main
+git -C work/market commit -q --allow-empty -m two
+git -C work/market tag v2.0.0
+git -C work/market push -q "$WORK/remotes/example/market.git" v2.0.0
 -- fakebin/nix --
 #!/bin/sh
 case "$*" in
 *--expr*)
   rev=$(printf '%s' "$*" | sed -n 's/.*rev = "\([0-9a-f]*\)".*/\1/p')
   echo "nix prefetch $rev" >> "$WORK/calls"
+  if [ -n "$PREFETCH_FAILS" ]; then
+    case "$*" in *"$PREFETCH_FAILS"*) echo "error: disk full" >&2; exit 1 ;; esac
+  fi
   echo "         got:    sha256-of-$rev" >&2
   exit 1 ;;
 esac
@@ -180,7 +275,8 @@ for r in skills lost; do
   git init -q "work/$r"
   mkdir -p "work/$r/text/one"
   echo one > "work/$r/text/one/SKILL.md"
-  [ "$r" = lost ] || { mkdir -p "work/$r/text/gone"; echo gone > "work/$r/text/gone/SKILL.md"; }
+  [ "$r" = lost ] || { mkdir -p "work/$r/text/gone"; echo gone > "work/$r/text/gone/SKILL.md"
+    mkdir -p "work/$r/text/flaky"; echo flaky > "work/$r/text/flaky/SKILL.md"; }
   git -C "work/$r" add .
   git -C "work/$r" commit -qm one
   git -C "work/$r" tag v1.0.0

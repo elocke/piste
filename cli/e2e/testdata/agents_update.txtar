@@ -115,6 +115,23 @@ stdout '^~ codex.plugin down@m: version: 2.0.0 -> 1.0.0$'
 stdout '^~ codex.plugin pre@m: version: 1.0.0 -> 1.1.0-rc.1$'
 stdout '^~ codex.plugin remote@m: version: 1.0.0 -> 1.1.0$'
 
+# A marketplace on a branch, or with no ref, stays when its file is gone at the
+# newest commit: its name doesn't move it, or its plugins.
+exec sh ../fading.sh
+exec piste agents update --zone ../fading-zone/agents
+cp ../fading-zone/agents/agents.lock ../fading.lock
+exec sh ../fade.sh
+exec piste agents update branch head raw --zone ../fading-zone/agents
+stdout 'agents.lock: no changes'
+stdout '^  claude.marketplace branch \(main, newest [0-9a-f]{12}\), with claude.plugin tool@branch: main has no .claude-plugin/marketplace.json$'
+stdout '^  claude.marketplace head \([0-9a-f]{12}, newest [0-9a-f]{12}\): its newest commit has no .claude-plugin/marketplace.json$'
+stdout '^  claude.marketplace raw \([0-9a-f]{12}, newest [0-9a-f]{12}\): main has no .claude-plugin/marketplace.json$'
+cmp ../fading-zone/agents/agents.lock ../fading.lock
+# Back at a later commit, it moves.
+exec sh ../unfade.sh
+exec piste agents update branch --zone ../fading-zone/agents
+stdout '^~ claude.marketplace branch: commit: '
+
 # A hold needs a reason.
 exec sh -c 'printf "\n[[skill]]\nname = \"x\"\nsource = \"github:example/skills\"\nhold = true\n" >> agents/agents.toml'
 ! exec piste agents update --all --base ../engine/agents.base.toml
@@ -185,6 +202,54 @@ cp "$WORK/codex-installed-after.json" "$WORK/codex.json"
   {"pluginId": "pre@m", "version": "1.1.0-rc.1", "source": {"source": "remote"}},
   {"pluginId": "hash@m", "version": "22d85e7c", "source": {"source": "remote"}}
 ]}
+-- fading.sh --
+set -e
+cd "$WORK"
+git init -q --bare remotes/example/fading.git
+git init -q work/fading
+mkdir work/fading/.claude-plugin
+echo '{}' > work/fading/.claude-plugin/marketplace.json
+echo v1.0.0 > work/fading/version
+git -C work/fading add .
+git -C work/fading commit -qm one
+git -C work/fading remote add origin "$WORK/remotes/example/fading.git"
+git -C work/fading push -q origin main
+sed -i.bak "s/COMMIT/$(git -C work/fading rev-parse HEAD)/" fading-zone/agents/agents.lock
+rm fading-zone/agents/agents.lock.bak
+-- fade.sh --
+set -e
+git -C "$WORK/work/fading" rm -q .claude-plugin/marketplace.json
+git -C "$WORK/work/fading" commit -qm two
+git -C "$WORK/work/fading" push -q origin main
+-- unfade.sh --
+set -e
+git -C "$WORK/work/fading" revert --no-edit HEAD >/dev/null
+git -C "$WORK/work/fading" push -q origin main
+-- fading-zone/agents/agents.lock --
+version = 1
+# "raw" is locked here, as its first lock would read raw.githubusercontent.com.
+[[claude.marketplace]]
+name = "raw"
+source = "url:https://raw.githubusercontent.com/example/fading/main/.claude-plugin/marketplace.json"
+commit = "COMMIT"
+sha256 = "0"
+fetched = "2026-01-01"
+-- fading-zone/agents/agents.toml --
+[[claude.marketplace]]
+name   = "branch"
+source = "github:example/fading"
+ref    = "main"
+
+[[claude.marketplace]]
+name   = "head"
+source = "github:example/fading"
+
+[[claude.marketplace]]
+name   = "raw"
+source = "url:https://raw.githubusercontent.com/example/fading/main/.claude-plugin/marketplace.json"
+
+[[claude.plugin]]
+id = "tool@branch"
 -- repos.sh --
 set -e
 export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z

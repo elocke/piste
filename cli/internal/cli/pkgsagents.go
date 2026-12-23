@@ -2,7 +2,8 @@ package cli
 
 // The agent pins of an overlay (agents/agents.lock) in pkgs update and pkgs:
 // piste agents update --all, planned by userscope.PlanUpdate. A skill whose
-// repo can't be read is left as locked and the rest still move.
+// repo can't be read, or that nix can't fetch, is left as locked and the rest
+// still move.
 
 import (
 	"errors"
@@ -20,8 +21,9 @@ import (
 
 // agentPlan resolves the update of the agent pins of the overlay at dir,
 // writing nothing; nil when it has no agents.lock. The catalog is the
-// checkout's, which the build uses (the switched generation's may be older).
-func (a *App) agentPlan(dir string, progress io.Writer) (*userscope.UpdatePlan, error) {
+// checkout's, which the build uses (the switched generation's may be older). A
+// preview is for showing only (userscope.UpdateOptions.Preview).
+func (a *App) agentPlan(dir string, preview bool, progress io.Writer) (*userscope.UpdatePlan, error) {
 	zone := filepath.Join(dir, "agents")
 	if _, err := os.Stat(filepath.Join(zone, "agents.lock")); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -41,7 +43,7 @@ func (a *App) agentPlan(dir string, progress io.Writer) (*userscope.UpdatePlan, 
 	}
 	o := &agentsOpts{}
 	return userscope.PlanUpdate(userscope.UpdateOptions{
-		ZoneDir: zone, Base: base, Manifest: o.manifestPath(), All: true, SkipUnreachable: true,
+		ZoneDir: zone, Base: base, Manifest: o.manifestPath(), All: true, SkipUnreachable: true, Preview: preview,
 		Observer: userscope.RealObserver{Home: o.homeDir()}, Out: progress, Nix: "nix", Claude: "claude",
 	})
 }
@@ -67,7 +69,7 @@ func (a *App) sayAgentPlan(plan *userscope.UpdatePlan, moved string) {
 // agentsReport is piste pkgs's section on the agent pins; silent without an
 // agents.lock.
 func (a *App) agentsReport(flakeDir string) {
-	plan, err := a.agentPlan(flakeDir, io.Discard)
+	plan, err := a.agentPlan(flakeDir, true, io.Discard)
 	if err != nil {
 		a.warn("Agent pins: " + err.Error())
 		return
@@ -90,7 +92,7 @@ func (r *updateRun) agents() error {
 		a.warn(fmt.Sprintf("Agent pins: not updated: %v. To try again: %s pkgs update --only agents", err, a.piste()))
 		return errStepFailed
 	}
-	plan, err := a.agentPlan(dir, a.Stdout)
+	plan, err := a.agentPlan(dir, r.o.dryRun, a.Stdout)
 	if err != nil {
 		return failed(err)
 	}
@@ -114,6 +116,7 @@ func (r *updateRun) agents() error {
 		}
 	}
 	a.sayAgentPlan(plan, moved)
+	r.needsOK = plan.NeedsOK
 	return stepOK(len(plan.Unreached) == 0)
 }
 

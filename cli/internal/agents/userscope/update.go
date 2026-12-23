@@ -69,7 +69,7 @@ func PrefetchSkill(url, commit, path, nix string) (string, error) {
 	qu, _ := json.Marshal(url)
 	qc, _ := json.Marshal(commit)
 	expr := fmt.Sprintf(`let pkgs = import (builtins.getFlake "nixpkgs") { }; in pkgs.fetchgit { url = %s; rev = %s; hash = pkgs.lib.fakeHash; %s }`, qu, qc, sparse)
-	_, errs, _, _ := run([]string{nix, "build", "--no-link", "--impure", "--expr", expr}, 1800*time.Second, nil, false)
+	_, errs, _, err := run([]string{nix, "build", "--no-link", "--impure", "--expr", expr}, 1800*time.Second, nil, false)
 	for _, line := range strings.Split(errs, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "got:") {
@@ -77,6 +77,9 @@ func PrefetchSkill(url, commit, path, nix string) (string, error) {
 		}
 	}
 	tail := errs
+	if err != nil { // nix didn't run, or timed out
+		tail += err.Error()
+	}
 	if r := []rune(tail); len(r) > 600 {
 		tail = string(r[len(r)-600:])
 	}
@@ -231,6 +234,16 @@ func SandboxPlugins(z *Zone, markets map[string]string, claude string) (map[stri
 	return out, nil
 }
 
+// previewPlugins stands in for SandboxPlugins in a preview: a plugin's version
+// is in its marketplace's checkout, so it is only said to change.
+func previewPlugins(pids []string, old map[string]Item) map[string]Item {
+	got := map[string]Item{}
+	for _, pid := range pids {
+		got[pid] = Item{"version": "read when it moves", "gitCommitSha": old[pid]["gitCommitSha"]}
+	}
+	return got
+}
+
 func cloneItem(e Item) Item {
 	c := Item{}
 	for k, v := range e {
@@ -269,10 +282,11 @@ func sameSkill(e, it Item) bool {
 // is written). names nil = everything (--all), which moves text skills and
 // lists the rest; otherwise those items move and the others keep their
 // entries (an empty names only fills in what is missing). It updates z's
-// declarations to match. See mover for what moves.
-func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled, skipUnreachable bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
+// declarations to match. See mover for what moves. A preview leaves out of the
+// lock what is slow to resolve (UpdateOptions.Preview).
+func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled, skipUnreachable, preview bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
 	mv := newMover(z, old, names, fromInstalled)
-	mv.skipUnreachable = skipUnreachable
+	mv.skipUnreachable, mv.preview = skipUnreachable, preview
 	defer mv.close()
 	if err := mv.decide(obs); err != nil {
 		return nil, nil, nil, err
@@ -317,11 +331,7 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 		commit := gs(prev, "commit")
 		if mv.held("skill", name) == "" || commit == "" || !eqv(prev["source"], it["source"]) || !eqv(prev["ref"], it["ref"]) {
 			if commit, err = mv.newestSkill(name, url, prev); err != nil {
-				// Its lock entry stays as it was, so agents.toml must too.
-				if back := mv.unmove(name); back != nil {
-					return nil, back
-				}
-				if !mv.unreached(name, err) {
+				if err = mv.leave(name, err); err != nil {
 					return nil, err
 				}
 				if prev != nil {
@@ -334,17 +344,25 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 			nw["skill"][name] = prev
 			continue
 		}
-		refS := "HEAD"
-		if truthyT(it["ref"]) {
-			refS = gs(it, "ref")
+		// A preview shows no hash: the old one stands, so it isn't a change.
+		narHash := prev["narHash"]
+		if !mv.preview {
+			refS := "HEAD"
+			if truthyT(it["ref"]) {
+				refS = gs(it, "ref")
+			}
+			fmt.Fprintf(out, "skill %s: %s %s -> %s; prefetching\n", name, url, refS, c12(commit))
+			if narHash, err = PrefetchSkill(url, commit, tstr(pathOr(it)), nix); err != nil {
+				if err = mv.leave(name, err); err != nil {
+					return nil, err
+				}
+				if prev != nil {
+					nw["skill"][name] = prev
+				}
+				continue
+			}
 		}
-		fmt.Fprintf(out, "skill %s: %s %s -> %s; prefetching\n", name, url, refS, c12(commit))
-		p := tstr(pathOr(it))
-		nh, err := PrefetchSkill(url, commit, p, nix)
-		if err != nil {
-			return nil, err
-		}
-		e := Item{"name": name, "source": it["source"], "path": pathOr(it), "commit": commit, "narHash": nh, "fetched": Today()}
+		e := Item{"name": name, "source": it["source"], "path": pathOr(it), "commit": commit, "narHash": narHash, "fetched": Today()}
 		if v, ok := it["ref"]; ok {
 			e["ref"] = v
 		}
@@ -423,6 +441,8 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 		var err error
 		if fromInstalled {
 			got, err = obs.ClaudePlugins()
+		} else if mv.preview {
+			got = previewPlugins(movingPlugins, old["claude.plugin"])
 		} else {
 			markets := map[string]string{}
 			for m := range nw["claude.marketplace"] {

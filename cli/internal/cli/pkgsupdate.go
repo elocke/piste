@@ -28,6 +28,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/elocke/piste/cli/internal/agents/userscope"
 	"github.com/elocke/piste/cli/internal/execx"
 	"github.com/elocke/piste/cli/internal/outdated"
 	"github.com/elocke/piste/cli/internal/platform"
@@ -216,6 +217,11 @@ type updateRun struct {
 	moves, rehashed []string
 	rolledBack      func()
 
+	// needsOK are the agent pins that wait for an OK; okScrolled is set when a
+	// later step printed below their list, so the run says it again at its end.
+	needsOK    []userscope.Pin
+	okScrolled bool
+
 	// rewritten are the marked lines ("file:line") the build fix wrote: each
 	// once, so the builds it asks for end.
 	rewritten []string
@@ -276,6 +282,7 @@ func (r *updateRun) runSteps(steps []pkgsStep, picked updateSteps) error {
 		if do == nil || !s.picked(picked) {
 			continue
 		}
+		r.okScrolled = len(r.needsOK) > 0 && !r.o.dryRun
 		err := do(r)
 		if errors.Is(err, errStopUpdate) {
 			break
@@ -322,6 +329,9 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	defer func() {
 		if r.rolledBack != nil {
 			r.rolledBack()
+		}
+		if r.okScrolled {
+			printNeedsOK(a.Stdout, r.needsOK)
 		}
 		if moved := r.moved(); len(moved) > 0 {
 			a.info(fmt.Sprintf("Commit overlays/%s's %s once it works.", r.name, r.commitFiles(moved)))
