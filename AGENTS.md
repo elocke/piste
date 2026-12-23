@@ -282,7 +282,7 @@ For tools that ship pre-built binaries, use an overlay, not nixpkgs:
 
 Claude Code and Codex come from the `claude-code-nix` and `codex-cli-nix` inputs
 (`nix flake update`), exported as `piste.overlays.ai`. The Antigravity CLI (`agy`, Gemini
-CLI's successor) is `pkgs/overlays/60-antigravity-cli.nix`, bumped by hand (see its header).
+CLI's successor, `60-antigravity-cli.nix`) moves in lock bumps, by `update-overlays` feed.
 
 ## Key patterns
 
