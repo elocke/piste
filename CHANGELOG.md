@@ -19,6 +19,7 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+- `piste agents update` finds newer tags: a skill whose `ref` is a version tag moves to the newest tag with the same prefix (`v…`, `skill-v…`), majors included and pre-releases skipped, and the new `ref` is written in your `agents.toml` with the rest of the file as it was. A pin whose path is gone at the new tag stays, with the reason. `--all` now moves text skills only: newer hooks, MCP servers, tools and plugins (each with its marketplace) are listed with a link and the command that moves them, `piste agents update <name>`, which for npm and PyPI packages now also finds the newest version. `hold = "why"` on any item in `agents.toml` keeps it where it is.
 - Claude Code 2.1.355 (claude-code-nix input updated).
 - The engine's `implementer` role gains three prompt additions and the `adversarial-reviewer` one, for Claude Opus 5.6 (per Anthropic's prompting guide): a short plan and progress updates, no needless check-ins (every hard rule stays), and keeping a quote or code block indented under its bullet.
 

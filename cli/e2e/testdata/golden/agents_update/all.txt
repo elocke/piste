@@ -1,0 +1,39 @@
+skill newest: https://github.com/example/skills.git HEAD -> 8c941eb03e61; prefetching
+skill one: https://github.com/example/skills.git v2.0.0 -> 1430da0c910a; prefetching
+skill prefixed: https://github.com/example/skills.git skill-v4.10.0 -> 1430da0c910a; prefetching
+~ skill newest: commit: 697bdc239bf42ce76279db32c131bd1114a146bd -> 8c941eb03e61f38b0583db35f390eb7ca24f75a3; narHash: sha256-of-697bdc239bf4 -> sha256-of-8c941eb03e61 (https://github.com/example/skills/compare/697bdc239bf4...8c941eb03e61)
+~ skill one: ref: v1.0.0 -> v2.0.0; commit: 697bdc239bf42ce76279db32c131bd1114a146bd -> 1430da0c910afb3a44d02b052d20350abcc6b972; narHash: sha256-of-697bdc239bf4 -> sha256-of-1430da0c910a (https://github.com/example/skills/compare/697bdc239bf4...1430da0c910a)
+~ skill prefixed: ref: skill-v4.8.0 -> skill-v4.10.0; commit: 697bdc239bf42ce76279db32c131bd1114a146bd -> 1430da0c910afb3a44d02b052d20350abcc6b972; narHash: sha256-of-697bdc239bf4 -> sha256-of-1430da0c910a (https://github.com/example/skills/compare/697bdc239bf4...1430da0c910a)
+wrote agents/agents.toml (the refs and versions that moved)
+wrote agents/agents.lock (base: ../engine/agents.base.toml)
+
+needs your OK (these run code, so only their name moves them):
+  claude.marketplace market (v1.0.0, newest v2.0.0), with claude.plugin other@market, claude.plugin tool@market
+    https://github.com/example/market/compare/e6b16e31edfb...6998b42b3003
+    $ piste agents update --base ../engine/agents.base.toml market
+  mcp pysrv (0.2.0, newest 0.3.0)
+    https://pypi.org/project/py-srv/0.3.0/
+    $ piste agents update --base ../engine/agents.base.toml pysrv
+  mcp srv (1.0.0, newest 1.1.0)
+    https://www.npmjs.com/package/@example/srv/v/1.1.0
+    $ piste agents update --base ../engine/agents.base.toml srv
+  hook hooks (2.0.0, newest 2.0.1)
+    https://www.npmjs.com/package/@example/hooks/v/2.0.1
+    $ piste agents update --base ../engine/agents.base.toml hooks
+  tool cli (1.0.0, newest 1.2.0)
+    https://www.npmjs.com/package/example-cli/v/1.2.0
+    $ piste agents update --base ../engine/agents.base.toml cli
+  codex.plugin helper@codex-market (1.0.0, newest 1.1.0)
+    $ piste agents update --base ../engine/agents.base.toml helper@codex-market
+
+held:
+  skill held (v1.0.0): matched to another service
+  tool held-tool (1.0.0): 1.2 breaks the wrapper
+
+kept:
+  skill gone (v1.0.0, newest v2.0.0): v2.0.0 has no text/gone
+  claude.marketplace shared (v1.0.0, newest v2.0.0), with claude.plugin extra@shared: pinned by the engine's catalog; moves with a piste release
+
+not checked:
+  mcp remote: not an npm or PyPI package
+  tool fromnix: comes from Nix

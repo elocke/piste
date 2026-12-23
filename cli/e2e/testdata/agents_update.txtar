@@ -1,0 +1,412 @@
+# piste agents update (user scope): tag-pinned items move to the newest tag
+# with their prefix, holds stay, and what runs code waits for its name. The
+# sources are local bare repos: git's own insteadOf stands in for GitHub, and
+# $WORK/registry for npm and PyPI.
+
+[!exec:git] skip
+chmod 0755 bin/nix
+chmod 0755 bin/claude
+chmod 0755 bin/codex
+env PATH=$WORK/bin${:}$PATH
+exec sh repos.sh
+cd zone
+cp agents/agents.toml ../before.toml
+
+# First lock: every item at the ref it declares, nothing newer.
+exec piste agents update --base ../engine/agents.base.toml
+cmp agents/agents.toml ../before.toml
+grep '^ref     = "v1.0.0"$' agents/agents.lock
+! grep 'v2.0.0' agents/agents.lock
+! stdout 'needs your OK'
+exec sh ../release.sh
+
+# Without a name or --all it still only fills in what is missing.
+exec piste agents update --base ../engine/agents.base.toml
+stdout 'agents.lock: no changes'
+! stdout held
+cmp agents/agents.toml ../before.toml
+
+# --all: text skills move, a major included and pre-releases skipped; each
+# keeps its own prefix. agents.toml changes in those refs only.
+rm $WORK/claude.calls
+exec piste agents update --all --base ../engine/agents.base.toml
+cmpwork stdout $GOLDEN/agents_update/all.txt
+cmp agents/agents.toml ../want-all.toml
+cmpwork agents/agents.lock $GOLDEN/agents_update/all.lock
+! exists $WORK/claude.calls
+
+# Again: nothing left to move, the same items wait.
+exec piste agents update --all --base ../engine/agents.base.toml
+stdout 'agents.lock: no changes'
+stdout 'piste agents update --base ../engine/agents.base.toml market'
+
+# A name moves it: the marketplace with its plugins, from either name.
+exec piste agents update tool@market --base ../engine/agents.base.toml
+stdout '^~ claude.marketplace market: ref: v1.0.0 -> v2.0.0; commit: '
+stdout '^~ claude.plugin tool@market: version: v1.0.0 -> v2.0.0'
+stdout '^~ claude.plugin other@market: version: v1.0.0 -> v2.0.0'
+grep '^ref    = "v2.0.0" # with its plugins$' agents/agents.toml
+
+# An npm tool, a hook's installer and MCP servers: agents.toml and the lock.
+exec piste agents update cli hooks srv pysrv --base ../engine/agents.base.toml
+stdout '^~ tool cli: version: 1.0.0 -> 1.2.0; integrity: sha512-cli100 -> sha512-cli120'
+grep '^version = "1.2.0"$' agents/agents.toml
+grep '"@example/srv@1.1.0", # pinned' agents/agents.toml
+grep '"py-srv==0.3.0"' agents/agents.toml
+grep '^version   = "2.0.1"$' agents/agents.lock
+
+# A Codex plugin.
+exec piste agents update helper@codex-market --base ../engine/agents.base.toml
+stdout '^~ codex.plugin helper@codex-market: version: 1.0.0 -> 1.1.0'
+
+# All of it moved: nothing waits. A hold beats its own name, too.
+exec piste agents update --all --base ../engine/agents.base.toml
+stdout 'agents.lock: no changes'
+! stdout 'needs your OK'
+stdout 'claude.marketplace shared \(v1.0.0, newest v2.0.0\), .*: pinned by the engine.s catalog; moves with a piste release'
+exec piste agents update held held-tool --base ../engine/agents.base.toml
+stdout 'agents.lock: no changes'
+stdout 'skill held \(v1.0.0\): matched to another service'
+stdout 'tool held-tool \(1.0.0\): 1.2 breaks the wrapper'
+exec piste agents update fixed --base ../engine/agents.base.toml
+stdout 'skill fixed .*: its ref is a commit'
+
+# A hold on one plugin holds its marketplace and the plugins beside it.
+exec sh ../hold-plugin.sh
+exec piste agents update market --base ../engine/agents.base.toml
+stdout 'agents.lock: no changes'
+stdout 'claude.plugin tool@market .*with claude.marketplace market, claude.plugin other@market: waiting for a fix'
+
+# A held item keeps its commit even when its path is edited by hand and the
+# default branch it followed has moved.
+exec sh ../edit-held.sh
+exec piste agents update --base ../engine/agents.base.toml
+stdout '^~ skill newest: path: text/one -> text '
+! stdout 'commit:'
+
+# A registry that doesn't answer doesn't stop --all; it does stop its name.
+rm $WORK/registry/pypi/py-srv/json
+exec piste agents update --all --base ../engine/agents.base.toml
+stdout 'mcp pysrv: couldn.t look for a newer one: HTTP Error 404'
+! exec piste agents update pysrv --base ../engine/agents.base.toml
+stderr 'mcp pysrv: pypi:py-srv: HTTP Error 404'
+
+# A hold needs a reason.
+exec sh -c 'printf "\n[[skill]]\nname = \"x\"\nsource = \"github:example/skills\"\nhold = true\n" >> agents/agents.toml'
+! exec piste agents update --all --base ../engine/agents.base.toml
+stderr 'skill x: hold needs a reason'
+
+-- home/.gitconfig --
+[user]
+name = Jane
+email = jane@example.com
+[init]
+defaultBranch = main
+-- bin/nix --
+#!/bin/sh
+rev=$(printf '%s' "$*" | sed -n 's/.*rev = "\([0-9a-f]*\)".*/\1/p')
+echo "         got:    sha256-of-$(printf '%.12s' "$rev")" >&2
+exit 1
+-- bin/claude --
+#!/bin/sh
+echo "$*" >> "$WORK/claude.calls"
+# The update sandbox: a plugin's version is what its marketplace's checkout says.
+mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
+case "$1 $2 $3" in
+"plugin marketplace add") echo "$4" > "$CLAUDE_CONFIG_DIR/market" ;;
+"plugin install "*)
+  v=$(cat "$(cat "$CLAUDE_CONFIG_DIR/market")/version")
+  echo "$3 $v" >> "$CLAUDE_CONFIG_DIR/list"
+  { printf '{"plugins": {'; sep=
+    while read -r id v; do printf '%s"%s": [{"version": "%s"}]' "$sep" "$id" "$v"; sep=,; done < "$CLAUDE_CONFIG_DIR/list"
+    printf '}}'; } > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" ;;
+esac
+-- bin/codex --
+#!/bin/sh
+cat "$WORK/codex.json"
+-- codex.json --
+{"installed": [{"pluginId": "helper@codex-market", "version": "1.0.0", "source": {"source": "remote"}}]}
+-- repos.sh --
+set -e
+export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+git config --global url."file://$WORK/remotes/".insteadOf https://github.com/
+mkdir -p remotes/example work
+new() {
+  git init -q --bare "remotes/example/$1.git"
+  git init -q "work/$1"
+  git -C "work/$1" remote add origin "$WORK/remotes/example/$1.git"
+}
+new skills
+mkdir -p work/skills/text/one work/skills/text/gone
+echo one > work/skills/text/one/SKILL.md
+echo gone > work/skills/text/gone/SKILL.md
+git -C work/skills add .
+git -C work/skills commit -qm one
+git -C work/skills tag v1.0.0
+git -C work/skills tag skill-v4.8.0
+git -C work/skills push -q --tags origin main
+sed -i.bak "s/COMMIT/$(git -C work/skills rev-parse HEAD)/" zone/agents/agents.toml want-all.toml
+rm zone/agents/agents.toml.bak
+new market
+mkdir work/market/.claude-plugin
+echo '{}' > work/market/.claude-plugin/marketplace.json
+echo v1.0.0 > work/market/version
+git -C work/market add .
+git -C work/market commit -qm one
+git -C work/market tag v1.0.0
+git -C work/market push -q --tags origin main
+-- release.sh --
+# Upstream moves on: v2.0.0 drops text/gone; v3.0.0-rc.1 is a pre-release.
+set -e
+cd "$WORK"
+export GIT_AUTHOR_DATE=2026-01-02T00:00:00Z GIT_COMMITTER_DATE=2026-01-02T00:00:00Z
+git -C work/skills rm -qr text/gone
+echo two > work/skills/text/one/SKILL.md
+git -C work/skills commit -qam two
+git -C work/skills tag v1.1.0
+git -C work/skills tag -a -m two v2.0.0
+git -C work/skills tag skill-v4.10.0
+echo three > work/skills/text/one/SKILL.md
+git -C work/skills commit -qam three
+git -C work/skills tag v3.0.0-rc.1
+git -C work/skills push -q --tags origin main
+echo v2.0.0 > work/market/version
+git -C work/market commit -qam two
+git -C work/market tag v2.0.0
+git -C work/market push -q --tags origin main
+sed 's/1\.0\.0/1.1.0/' codex.json > codex.new
+mv codex.new codex.json
+printf '{"version": "1.2.0", "dist": {"integrity": "sha512-cli120"}}' > registry/npm/example-cli/latest
+printf '{"version": "2.0.1", "dist": {"integrity": "sha512-hooks201"}}' > registry/npm/@example/hooks/latest
+# npm's latest is a pre-release here: the newest stable version counts.
+printf '{"version": "2.0.0-beta.1"}' > registry/npm/@example/srv/latest
+printf '{"info": {"version": "0.3.0"}, "urls": []}' > registry/pypi/py-srv/json
+-- hold-plugin.sh --
+set -e
+sed 's/^id    = "tool@market"$/&\nhold  = "waiting for a fix"/' agents/agents.toml > t
+mv t agents/agents.toml
+git -C "$WORK/work/market" tag v2.1.0
+git -C "$WORK/work/market" push -q --tags origin main
+-- edit-held.sh --
+set -e
+sed '/^name   = "newest"$/,/^path/s/^path .*/path   = "text"\nhold   = "reviewed"/' agents/agents.toml > t
+mv t agents/agents.toml
+echo four > "$WORK/work/skills/text/one/SKILL.md"
+git -C "$WORK/work/skills" commit -qam four
+git -C "$WORK/work/skills" push -q origin main
+-- registry/npm/example-cli/latest --
+{"version": "1.0.0", "dist": {"integrity": "sha512-cli100"}}
+-- registry/npm/example-cli/1.0.0 --
+{"version": "1.0.0", "dist": {"integrity": "sha512-cli100"}}
+-- registry/npm/example-cli/1.2.0 --
+{"version": "1.2.0", "dist": {"integrity": "sha512-cli120"}}
+-- registry/npm/@example/hooks/latest --
+{"version": "2.0.0", "dist": {"integrity": "sha512-hooks200"}}
+-- registry/npm/@example/hooks/2.0.0 --
+{"version": "2.0.0", "dist": {"integrity": "sha512-hooks200"}}
+-- registry/npm/@example/hooks/2.0.1 --
+{"version": "2.0.1", "dist": {"integrity": "sha512-hooks201"}}
+-- registry/npm/@example/srv/latest --
+{"version": "1.0.0", "dist": {"integrity": "sha512-srv100"}}
+-- registry/npm/@example/srv/index.json --
+{"versions": {"1.0.0": {}, "1.1.0": {}, "2.0.0-beta.1": {}}}
+-- registry/npm/@example/srv/1.0.0 --
+{"version": "1.0.0", "dist": {"integrity": "sha512-srv100"}}
+-- registry/npm/@example/srv/1.1.0 --
+{"version": "1.1.0", "dist": {"integrity": "sha512-srv110"}}
+-- registry/pypi/py-srv/json --
+{"info": {"version": "0.2.0"}, "urls": []}
+-- registry/pypi/py-srv/0.2.0/json --
+{"urls": [{"packagetype": "sdist", "digests": {"sha256": "py020"}}]}
+-- registry/pypi/py-srv/0.3.0/json --
+{"urls": [{"packagetype": "sdist", "digests": {"sha256": "py030"}}]}
+-- engine/agents.base.toml --
+# The engine's catalog: an overlay can't edit it.
+[[claude.marketplace]]
+name   = "shared"
+source = "github:example/market"
+ref    = "v1.0.0"
+-- zone/agents/agents.toml --
+# My agents. Comments stay.
+[[skill]]
+name   = "one"   # ref = "v1.0.0"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "v1.0.0"  # moves
+
+[[skill]]
+name   = "prefixed"
+source = "github:example/skills"
+path   = "text/one"
+ref    = 'skill-v4.8.0'
+
+[[skill]]
+name   = "newest"
+source = "github:example/skills"
+path   = "text/one"
+
+[[skill]]
+name   = "gone"
+source = "github:example/skills"
+path   = "text/gone"
+ref    = "v1.0.0"
+
+[[skill]]
+name   = "held"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "v1.0.0"
+hold   = "matched to another service"
+
+[[skill]]
+name   = "fixed"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "COMMIT"
+
+[[claude.marketplace]]
+name   = "market"
+source = "github:example/market"
+ref    = "v1.0.0" # with its plugins
+
+[[claude.plugin]]
+id    = "tool@market"
+
+[[claude.plugin]]
+id    = "other@market"
+
+[[claude.plugin]]
+id    = "extra@shared"
+
+[[codex.plugin]]
+id = "helper@codex-market"
+
+[[mcp]]
+name    = "srv"
+command = "npx"
+args    = [
+  "-y",
+  "@example/srv@1.0.0", # pinned
+]
+
+[[mcp]]
+name    = "pysrv"
+command = "uvx"
+args    = ["py-srv==0.2.0"]
+
+[[mcp]]
+name = "remote"
+url  = "https://mcp.example.com"
+
+[[hook]]
+name      = "hooks"
+mode      = "managed"
+installer = "npm:@example/hooks"
+version   = "2.0.0"
+
+[[tool]]
+name    = "cli"
+source  = "npm:example-cli"
+version = "1.0.0"
+
+[[tool]]
+name    = "held-tool"
+source  = "npm:example-cli"
+version = "1.0.0"
+hold    = "1.2 breaks the wrapper"
+
+[[tool]]
+name   = "fromnix"
+source = "nix:nixpkgs#hello"
+-- want-all.toml --
+# My agents. Comments stay.
+[[skill]]
+name   = "one"   # ref = "v1.0.0"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "v2.0.0"  # moves
+
+[[skill]]
+name   = "prefixed"
+source = "github:example/skills"
+path   = "text/one"
+ref    = 'skill-v4.10.0'
+
+[[skill]]
+name   = "newest"
+source = "github:example/skills"
+path   = "text/one"
+
+[[skill]]
+name   = "gone"
+source = "github:example/skills"
+path   = "text/gone"
+ref    = "v1.0.0"
+
+[[skill]]
+name   = "held"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "v1.0.0"
+hold   = "matched to another service"
+
+[[skill]]
+name   = "fixed"
+source = "github:example/skills"
+path   = "text/one"
+ref    = "COMMIT"
+
+[[claude.marketplace]]
+name   = "market"
+source = "github:example/market"
+ref    = "v1.0.0" # with its plugins
+
+[[claude.plugin]]
+id    = "tool@market"
+
+[[claude.plugin]]
+id    = "other@market"
+
+[[claude.plugin]]
+id    = "extra@shared"
+
+[[codex.plugin]]
+id = "helper@codex-market"
+
+[[mcp]]
+name    = "srv"
+command = "npx"
+args    = [
+  "-y",
+  "@example/srv@1.0.0", # pinned
+]
+
+[[mcp]]
+name    = "pysrv"
+command = "uvx"
+args    = ["py-srv==0.2.0"]
+
+[[mcp]]
+name = "remote"
+url  = "https://mcp.example.com"
+
+[[hook]]
+name      = "hooks"
+mode      = "managed"
+installer = "npm:@example/hooks"
+version   = "2.0.0"
+
+[[tool]]
+name    = "cli"
+source  = "npm:example-cli"
+version = "1.0.0"
+
+[[tool]]
+name    = "held-tool"
+source  = "npm:example-cli"
+version = "1.0.0"
+hold    = "1.2 breaks the wrapper"
+
+[[tool]]
+name   = "fromnix"
+source = "nix:nixpkgs#hello"

@@ -293,15 +293,20 @@ Also takes the flags of `piste agents`.
 ```text
 Resolve pins and rewrite agents/agents.lock (run inside a zone repo).
 
-`piste agents update` fills in missing entries; `update NAME…` moves those;
-`update --all` moves everything. `--from-installed`
-pins plugins and marketplaces to what this machine has.
+`piste agents update` fills in missing entries. `update --all` moves every
+text skill: one with a version tag as its ref to the newest tag with the same
+prefix, pre-releases skipped (the new ref goes in agents.toml, too), one with
+no ref to the newest commit. It lists what runs code (hooks, MCP servers,
+tools, plugins with their marketplace) with the command that moves it:
+`update NAME…`. An item with `hold = "why"` in agents.toml never moves.
+
+`--from-installed` pins plugins and marketplaces to what this machine has.
 ```
 
 Flags:
 
 ```text
-      --all              move every item
+      --all              move every text skill, and list what else is newer
       --base string      piste agents/agents.base.toml (default: this host's switched copy)
       --from-installed   pin plugins/marketplaces to what this machine has
       --zone string      the zone's agents/ dir (default "agents")

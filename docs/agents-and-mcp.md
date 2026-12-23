@@ -284,6 +284,48 @@ scope = "user"
 - A zone whose `agents.toml` has `[policy] unlisted = "deny"` refuses
   third-party sources it doesn't list.
 
+### Updating the pins
+
+Run `piste agents update` inside the overlay:
+
+- **With nothing else**, it only fills in what `agents.lock` lacks.
+- **`--all`** moves every text skill. A skill whose `ref` is a version tag
+  goes to the newest tag with the same prefix: `v1.3.2` to `v2.0.0`,
+  `skill-v4.8.0` to `skill-v4.9.0`. Majors are included, pre-releases are
+  skipped. A skill with no `ref`, or with a branch, goes to its newest commit.
+  One whose `ref` is a full commit stays.
+- **What runs code waits for you.** Hooks, MCP servers, tools, Codex plugins,
+  and Claude plugins together with their marketplace are not moved by `--all`:
+  it lists the newer version of each, a link to what changed, and the command
+  that moves it.
+- **`piste agents update <name>`** moves the items with that name. A
+  marketplace's name, or any of its plugins', moves them all. For an npm or
+  PyPI package (an MCP server run by `npx` or `uvx`, a tool, a hook's
+  installer) it takes the registry's newest stable version.
+
+A new `ref` or version is written in your `agents.toml` as well as the lock;
+nothing else in the file changes. Some pins stay, and the summary says why: the
+path no longer exists at the new tag, or the engine's catalog
+(`agents.base.toml`) sets the pin, which then moves with a piste release.
+
+To keep an item where it is, give it a `hold` with the reason:
+
+```toml
+[[skill]]
+name   = "example"
+source = "github:example/skills"
+path   = "skills/example"
+ref    = "v1.4.0"
+hold   = "matched to the server we run"
+```
+
+No update moves it, by name or with `--all`; each one lists it with the
+reason. A hold on a plugin holds its marketplace and that marketplace's other
+plugins, too. `hold` goes in `agents.toml` only, never in the lock.
+
+`--from-installed` pins plugins and marketplaces to what this machine has. It
+moves them with `--all`, too, since they already run here.
+
 ### What the policy checks, and what it doesn't
 
 With `[policy] unlisted = "deny"`, the build fails when a zone declares a

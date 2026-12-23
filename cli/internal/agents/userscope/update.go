@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -100,39 +99,40 @@ var FetchURL = func(url string) ([]byte, error) {
 // RegistryBase is overridable for tests.
 var RegistryBase = map[string]string{"npm": "https://registry.npmjs.org", "pypi": "https://pypi.org/pypi"}
 
+// registryJSON GETs a registry document.
+func registryJSON(url string) (*Obj, error) {
+	b, err := FetchURL(url)
+	if err != nil {
+		return nil, err
+	}
+	v, err := ParseOrdered(b)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := v.(*Obj)
+	if !ok {
+		return nil, fmt.Errorf("%s: not a JSON object", url)
+	}
+	return o, nil
+}
+
 // RegistryIntegrity: npm dist.integrity, or sha256 of the PyPI sdist.
 func RegistryIntegrity(source, version string) (string, error) {
 	kind, name, _ := strings.Cut(source, ":")
-	get := func(url string) (any, error) {
-		c := &http.Client{Timeout: 30 * time.Second}
-		resp, err := c.Get(url)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("HTTP Error %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
-		}
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		return ParseOrdered(b)
-	}
 	switch kind {
 	case "npm":
-		v, err := get(fmt.Sprintf("%s/%s/%s", RegistryBase["npm"], name, version))
+		v, err := registryJSON(fmt.Sprintf("%s/%s/%s", RegistryBase["npm"], name, version))
 		if err != nil {
 			return "", err
 		}
-		d, _ := v.(*Obj).Get("dist").(*Obj)
+		d, _ := v.Get("dist").(*Obj)
 		return str(d.Get("integrity")), nil
 	case "pypi":
-		v, err := get(fmt.Sprintf("%s/%s/%s/json", RegistryBase["pypi"], name, version))
+		v, err := registryJSON(fmt.Sprintf("%s/%s/%s/json", RegistryBase["pypi"], name, version))
 		if err != nil {
 			return "", err
 		}
-		files := asAny(v.(*Obj).Get("urls"))
+		files := asAny(v.Get("urls"))
 		var pick *Obj
 		for _, f := range files {
 			if fo, _ := f.(*Obj); str(fo.Get("packagetype")) == "sdist" {
@@ -250,14 +250,33 @@ func jsonToTOML(v any) any {
 	return v
 }
 
-// Update resolves the zone's pins and returns the new lock. names nil = every item
-// moves (--all); otherwise only those (others keep their entries).
-func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs Observer, out io.Writer, nix, claude string) (ByKind, error) {
+// Update resolves the zone's pins: the new lock, what it left alone and why,
+// and the new text of each agents.toml whose refs or versions moved (nothing
+// is written). names nil = everything (--all), which moves text skills and
+// lists the rest; otherwise those items move and the others keep their
+// entries (an empty names only fills in what is missing). It updates z's
+// declarations to match. See mover for what moves.
+func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
+	mv := newMover(z, old, names, fromInstalled)
+	defer mv.close()
+	if err := mv.decide(obs); err != nil {
+		return nil, nil, nil, err
+	}
+	nw, err := mv.lock(obs, out, nix, claude)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return nw, mv.report, mv.manifests, nil
+}
+
+// lock resolves every declaration: a locked item that isn't moving and still
+// matches its declaration keeps its entry.
+func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, error) {
+	z, old, fromInstalled := mv.z, mv.old, mv.fromInstalled
 	nw := emptyByKind()
-	moving := func(k string) bool { return names == nil || names[k] }
 	keep := func(kind, key string, valid func(Item) bool) bool {
 		e, ok := old[kind][key]
-		if ok && !moving(key) && valid(e) {
+		if ok && !mv.moving(kind, key) && valid(e) {
 			nw[kind][key] = e
 			return true
 		}
@@ -281,11 +300,13 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 		if err != nil {
 			return nil, err
 		}
-		commit, err := LsRemote(url, gs(it, "ref"))
-		if err != nil {
-			return nil, err
-		}
 		prev := old["skill"][name]
+		commit := gs(prev, "commit")
+		if mv.held("skill", name) == "" || commit == "" || !eqv(prev["source"], it["source"]) || !eqv(prev["ref"], it["ref"]) {
+			if commit, err = mv.resolve(url, gs(it, "ref")); err != nil {
+				return nil, err
+			}
+		}
 		if gs(prev, "commit") == commit && same(prev) && truthyT(prev["narHash"]) {
 			nw["skill"][name] = prev
 			continue
@@ -306,17 +327,9 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 		}
 		nw["skill"][name] = e
 	}
-	installedM := map[string]Item{}
-	if fromInstalled {
-		m, err := obs.ClaudeMarketplaces()
-		if err != nil {
-			return nil, err
-		}
-		installedM = m
-	}
 	for _, name := range sortedKeys(z.Decls["claude.marketplace"]) {
 		it := z.Decls["claude.marketplace"][name]
-		if keep("claude.marketplace", name, func(e Item) bool { return eqv(e["source"], it["source"]) }) {
+		if keep("claude.marketplace", name, func(e Item) bool { return sameMarket(e, it) }) {
 			continue
 		}
 		if strings.HasPrefix(gs(it, "source"), "url:") {
@@ -326,7 +339,7 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 			if err != nil {
 				return nil, err
 			}
-			commit, err := LsRemote(git, ref)
+			commit, err := mv.resolve(git, ref)
 			if err != nil {
 				return nil, err
 			}
@@ -348,19 +361,19 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 			continue
 		}
 		var commit string
-		if im, ok := installedM[name]; fromInstalled && ok && truthyAny(im["commit"]) {
+		if im, ok := mv.installed[name]; fromInstalled && ok && truthyAny(im["commit"]) {
 			commit = gs(im, "commit")
 		} else {
 			u, err := githubURL(gs(it, "source"))
 			if err != nil {
 				return nil, err
 			}
-			if commit, err = LsRemote(u, gs(it, "ref")); err != nil {
+			if commit, err = mv.resolve(u, gs(it, "ref")); err != nil {
 				return nil, err
 			}
 		}
 		prev := old["claude.marketplace"][name]
-		if gs(prev, "commit") == commit {
+		if gs(prev, "commit") == commit && sameMarket(prev, it) {
 			nw["claude.marketplace"][name] = prev
 		} else {
 			e := Item{"name": name, "source": it["source"], "commit": commit, "fetched": Today()}
@@ -374,7 +387,9 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	for _, pid := range z.Order["claude.plugin"] { // declaration order, like the dict
 		_, m, _ := strings.Cut(pid, "@")
 		_, locked := old["claude.plugin"][pid]
-		if moving(pid) || moving(m) || !locked {
+		was := gs(old["claude.marketplace"][m], "commit")
+		repinned := was != "" && gs(nw["claude.marketplace"][m], "commit") != was
+		if mv.moving("claude.plugin", pid) || repinned || !locked {
 			movingPlugins = append(movingPlugins, pid)
 		} else {
 			nw["claude.plugin"][pid] = old["claude.plugin"][pid]
@@ -421,7 +436,7 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	var seen map[string]*Obj
 	need := false
 	for pid := range z.Decls["codex.plugin"] {
-		if _, locked := old["codex.plugin"][pid]; moving(pid) || !locked {
+		if _, locked := old["codex.plugin"][pid]; !locked || mv.moving("codex.plugin", pid) || (mv.all() && mv.held("codex.plugin", pid) == "") {
 			need = true
 		}
 	}
@@ -441,6 +456,11 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	}
 	for _, pid := range sortedKeys(z.Decls["codex.plugin"]) {
 		if keep("codex.plugin", pid, func(Item) bool { return true }) {
+			if p, ok := seen[pid]; ok && mv.all() && mv.held("codex.plugin", pid) == "" {
+				if now, was := pstr(jsonToTOML(p.Get("version"))), gs(old["codex.plugin"][pid], "version"); now != was {
+					mv.report.NeedsOK = append(mv.report.NeedsOK, Pin{Kind: "codex.plugin", Name: pid, From: was, To: now})
+				}
+			}
 			continue
 		}
 		if prev, ok := old["codex.plugin"][pid]; seen == nil && ok {
@@ -537,9 +557,27 @@ func itemsEqual(a, b Item) bool {
 	return true
 }
 
-// LockChanges is one line per lock entry added, removed or changed.
-func LockChanges(old, nw ByKind) []string {
-	var lines []string
+// Change is a lock entry an update added (+), removed (-) or changed (~).
+type Change struct {
+	Op, Kind, Name string
+	Diff           []string // "field: old -> new"
+	Link           string   // what changed upstream
+}
+
+func (c Change) String() string {
+	s := c.Op + " " + c.Kind + " " + c.Name
+	if c.Op == "~" {
+		s += ": " + strings.Join(c.Diff, "; ")
+	}
+	if c.Link != "" {
+		s += " (" + c.Link + ")"
+	}
+	return s
+}
+
+// LockChanges is the lock entries that differ between old and nw.
+func LockChanges(old, nw ByKind) []Change {
+	var changes []Change
 	for _, ks := range tpKinds {
 		keys := map[string]bool{}
 		for k := range old[ks.name] {
@@ -548,44 +586,28 @@ func LockChanges(old, nw ByKind) []string {
 		for k := range nw[ks.name] {
 			keys[k] = true
 		}
-		ks2 := sortedKeys(keys)
-		for _, k := range ks2 {
+		for _, k := range sortedKeys(keys) {
 			a, aok := old[ks.name][k]
 			b, bok := nw[ks.name][k]
-			if aok && bok && itemsEqual(a, b) {
-				continue
-			}
+			c := Change{Op: "~", Kind: ks.name, Name: k}
 			switch {
 			case !aok:
-				lines = append(lines, fmt.Sprintf("+ %s %s", ks.name, k))
+				c.Op = "+"
 			case !bok:
-				lines = append(lines, fmt.Sprintf("- %s %s", ks.name, k))
+				c.Op = "-"
 			default:
-				var diff []string
 				for _, f := range lockFields[ks.name] {
 					if f != "fetched" && !eqv(a[f], b[f]) {
-						diff = append(diff, fmt.Sprintf("%s: %s -> %s", f, pstr(a[f]), pstr(b[f])))
+						c.Diff = append(c.Diff, fmt.Sprintf("%s: %s -> %s", f, pstr(a[f]), pstr(b[f])))
 					}
 				}
-				if len(diff) == 0 {
+				if len(c.Diff) == 0 {
 					continue
 				}
-				link := ""
-				src := gs(b, "source")
-				repo := ""
-				if strings.HasPrefix(src, "github:") {
-					repo = src[7:]
-				} else if git, _, _, err := rawGitHubSource(src); err == nil {
-					repo = strings.TrimSuffix(strings.TrimPrefix(git, "https://github.com/"), ".git")
-				}
-				if truthyT(a["commit"]) && truthyT(b["commit"]) && repo != "" {
-					link = fmt.Sprintf(" (https://github.com/%s/compare/%s...%s)", repo, c12(gs(a, "commit")), c12(gs(b, "commit")))
-				}
-				lines = append(lines, fmt.Sprintf("~ %s %s: %s%s", ks.name, k, strings.Join(diff, "; "), link))
+				c.Link = compareLink(gs(b, "source"), gs(a, "commit"), gs(b, "commit"))
 			}
+			changes = append(changes, c)
 		}
 	}
-	return lines
+	return changes
 }
-
-var _ = sort.Strings

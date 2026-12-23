@@ -1,0 +1,661 @@
+package userscope
+
+// What an update moves. Text skills move in any update; what runs code (hook,
+// mcp, tool, codex.plugin, and claude.plugin with its claude.marketplace)
+// moves only when it is named, and an update of everything lists it instead.
+// An item with hold = "<reason>" in agents.toml never moves.
+//
+// These decisions come first: they set the declarations' new refs and versions
+// (in memory, and in the text of agents.toml), and Update then resolves the
+// lock from the declarations.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/elocke/piste/cli/internal/agents/edit"
+	"github.com/elocke/piste/cli/internal/release"
+)
+
+// Pin is one item an update reports instead of moving.
+type Pin struct {
+	Kind, Name string
+	// With is what moves with it, as "kind name": a marketplace's plugins.
+	With     []string
+	From, To string // the pin now, and the newest one ("" when not looked up)
+	Link     string // what changed between them
+	Command  string // moves it (NeedsOK)
+	Reason   string // why it stays (Held, Kept, Skipped)
+}
+
+// Report is what an update left where it was.
+type Report struct {
+	NeedsOK []Pin // newer upstream, but it runs code: Command moves it
+	Held    []Pin // hold in agents.toml
+	Kept    []Pin // can't move
+	Skipped []Pin // not compared with anything newer
+}
+
+const (
+	keptCatalog = "pinned by the engine's catalog; moves with a piste release"
+	keptCommit  = "its ref is a commit, so it stays there"
+)
+
+type mover struct {
+	z             *Zone
+	old           ByKind
+	names         map[string]bool // nil: everything
+	fromInstalled bool
+	installed     map[string]Item // Claude's marketplaces here (fromInstalled)
+	report        *Report
+	moves         map[string]bool   // "kind key"
+	manifests     map[string]string // agents.toml path -> its new text
+	tags          map[string]map[string]string
+	trees         map[string]string // "url tag" -> a repo with that tag
+	tmp           string
+}
+
+func newMover(z *Zone, old ByKind, names map[string]bool, fromInstalled bool) *mover {
+	return &mover{z: z, old: old, names: names, fromInstalled: fromInstalled, report: &Report{},
+		moves: map[string]bool{}, manifests: map[string]string{}, tags: map[string]map[string]string{}, trees: map[string]string{}}
+}
+
+func (m *mover) close() {
+	if m.tmp != "" {
+		os.RemoveAll(m.tmp)
+	}
+}
+
+func (m *mover) all() bool                 { return m.names == nil }
+func (m *mover) selected(name string) bool { return m.all() || m.names[name] }
+func (m *mover) moving(kind, key string) bool {
+	return m.moves[kind+" "+key]
+}
+
+// held is an item's hold reason.
+func (m *mover) held(kind, key string) string { return gs(m.z.Decls[kind][key], "hold") }
+
+func checkHolds(z *Zone) error {
+	for _, ks := range tpKinds {
+		for _, key := range sortedKeys(z.Decls[ks.name]) {
+			if v, ok := z.Decls[ks.name][key]["hold"]; ok {
+				if s, _ := v.(string); strings.TrimSpace(s) == "" {
+					return lockErrf(`%s %s: hold needs a reason: hold = "why it stays"`, ks.name, key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// decide fills in moves, manifests and the report.
+func (m *mover) decide(obs Observer) error {
+	if err := checkHolds(m.z); err != nil {
+		return err
+	}
+	if err := m.decideSkills(); err != nil {
+		return err
+	}
+	if err := m.decideMarketplaces(obs); err != nil {
+		return err
+	}
+	for _, pid := range sortedKeys(m.z.Decls["codex.plugin"]) {
+		if !m.selected(pid) {
+			continue
+		}
+		if why := m.held("codex.plugin", pid); why != "" {
+			m.report.Held = append(m.report.Held, Pin{Kind: "codex.plugin", Name: pid, From: gs(m.old["codex.plugin"][pid], "version"), Reason: why})
+		} else if !m.all() {
+			m.moves["codex.plugin "+pid] = true
+		}
+	}
+	for _, kind := range []string{"mcp", "hook", "tool"} {
+		for _, name := range sortedKeys(m.z.Decls[kind]) {
+			if m.selected(name) {
+				if err := m.decidePackage(kind, name); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (m *mover) decideSkills() error {
+	for _, name := range sortedKeys(m.z.Decls["skill"]) {
+		if !m.selected(name) {
+			continue
+		}
+		it := m.z.Decls["skill"][name]
+		p := Pin{Kind: "skill", Name: name, From: pinText(it, m.old["skill"][name])}
+		if p.Reason = m.held("skill", name); p.Reason != "" {
+			m.report.Held = append(m.report.Held, p)
+			continue
+		}
+		if hex40.MatchString(gs(it, "ref")) {
+			if !m.all() {
+				p.Reason = keptCommit
+				m.report.Kept = append(m.report.Kept, p)
+			}
+			continue
+		}
+		url, err := githubURL(gs(it, "source"))
+		if err != nil {
+			return err
+		}
+		newest, err := m.newerTag(url, gs(it, "ref"))
+		if err != nil {
+			return err
+		}
+		if newest != "" {
+			dir := "."
+			if truthyT(it["path"]) {
+				dir = gs(it, "path")
+			}
+			why, err := m.moveRef("skill", name, url, newest, dir)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				p.To, p.Reason = newest, why
+				m.report.Kept = append(m.report.Kept, p)
+				continue
+			}
+		}
+		m.moves["skill "+name] = true
+	}
+	return nil
+}
+
+// decideMarketplaces: a marketplace and its plugins are one item. Any of their
+// names moves them all, and a hold on any holds them all.
+func (m *mover) decideMarketplaces(obs Observer) error {
+	if m.fromInstalled {
+		var err error
+		if m.installed, err = obs.ClaudeMarketplaces(); err != nil {
+			return err
+		}
+	}
+	plugins := map[string][]string{}
+	for _, pid := range sortedKeys(m.z.Decls["claude.plugin"]) {
+		_, market, _ := strings.Cut(pid, "@")
+		plugins[market] = append(plugins[market], pid)
+		if _, declared := m.z.Decls["claude.marketplace"][market]; declared || !m.selected(pid) {
+			continue
+		}
+		p := Pin{Kind: "claude.plugin", Name: pid, From: gs(m.old["claude.plugin"][pid], "version")}
+		if p.Reason = m.held("claude.plugin", pid); p.Reason != "" {
+			m.report.Held = append(m.report.Held, p)
+		} else if m.all() && !m.fromInstalled {
+			p.Reason = "its marketplace isn't declared"
+			m.report.Skipped = append(m.report.Skipped, p)
+		} else {
+			m.moves["claude.plugin "+pid] = true
+		}
+	}
+	for _, name := range sortedKeys(m.z.Decls["claude.marketplace"]) {
+		it := m.z.Decls["claude.marketplace"][name]
+		prev := m.old["claude.marketplace"][name]
+		p := Pin{Kind: "claude.marketplace", Name: name, From: pinText(it, prev)}
+		sel, moveAll := m.selected(name), func() {
+			m.moves["claude.marketplace "+name] = true
+			for _, pid := range plugins[name] {
+				m.moves["claude.plugin "+pid] = true
+			}
+		}
+		for _, pid := range plugins[name] {
+			p.With = append(p.With, "claude.plugin "+pid)
+			sel = sel || m.selected(pid)
+		}
+		if !sel {
+			continue
+		}
+		if held, ok := m.heldGroup(p, plugins[name]); ok {
+			m.report.Held = append(m.report.Held, held)
+			continue
+		}
+		if m.fromInstalled {
+			// Pin to what already runs here: no new code, so no OK to ask for.
+			moveAll()
+			if m.all() && !truthyAny(m.installed[name]["commit"]) {
+				delete(m.moves, "claude.marketplace "+name)
+			}
+			continue
+		}
+		if m.all() {
+			if len(prev) > 0 && sameMarket(prev, it) {
+				if err := m.offerMarketplace(p, it, prev); err != nil {
+					p.Reason = "couldn't look for a newer one: " + oneLine(err)
+					m.report.Skipped = append(m.report.Skipped, p)
+				}
+			}
+			continue
+		}
+		if hex40.MatchString(gs(it, "ref")) {
+			p.Reason = keptCommit
+			m.report.Kept = append(m.report.Kept, p)
+			continue
+		}
+		if !strings.HasPrefix(gs(it, "source"), "url:") {
+			url, err := githubURL(gs(it, "source"))
+			if err != nil {
+				return err
+			}
+			newest, err := m.newerTag(url, gs(it, "ref"))
+			if err != nil {
+				return err
+			}
+			if newest != "" {
+				why, err := m.moveRef("claude.marketplace", name, url, newest, pluginJSON)
+				if err != nil {
+					return err
+				}
+				if why != "" {
+					p.To, p.Reason = newest, why
+					m.report.Kept = append(m.report.Kept, p)
+					continue
+				}
+			}
+		}
+		moveAll()
+	}
+	return nil
+}
+
+// heldGroup is the report line of marketplace p when it or one of its plugins
+// is held: the held item, with the rest beside it.
+func (m *mover) heldGroup(p Pin, plugins []string) (Pin, bool) {
+	if p.Reason = m.held("claude.marketplace", p.Name); p.Reason != "" {
+		return p, true
+	}
+	for _, pid := range plugins {
+		why := m.held("claude.plugin", pid)
+		if why == "" {
+			continue
+		}
+		with := []string{"claude.marketplace " + p.Name}
+		for _, other := range p.With {
+			if other != "claude.plugin "+pid {
+				with = append(with, other)
+			}
+		}
+		return Pin{Kind: "claude.plugin", Name: pid, With: with, From: gs(m.old["claude.plugin"][pid], "version"), Reason: why}, true
+	}
+	return p, false
+}
+
+// offerMarketplace reports a newer commit or tag of a locked marketplace.
+func (m *mover) offerMarketplace(p Pin, it, prev Item) error {
+	var url, ref string
+	var err error
+	if src := gs(it, "source"); strings.HasPrefix(src, "url:") {
+		url, ref, _, err = rawGitHubSource(src)
+	} else {
+		ref = gs(it, "ref")
+		url, err = githubURL(src)
+	}
+	if err != nil {
+		return err
+	}
+	newest := ""
+	if truthyT(it["ref"]) {
+		if newest, err = m.newerTag(url, ref); err != nil {
+			return err
+		}
+	}
+	if newest != "" {
+		p.To = newest
+		if p.Reason, err = m.blocked(it, url, newest, pluginJSON); err != nil {
+			return err
+		}
+		if p.Reason != "" {
+			m.report.Kept = append(m.report.Kept, p)
+			return nil
+		}
+		ref = newest
+	}
+	commit, err := m.resolve(url, ref)
+	if err != nil {
+		return err
+	}
+	if commit == gs(prev, "commit") && newest == "" {
+		return nil
+	}
+	if newest == "" {
+		p.From, p.To = c12(gs(prev, "commit")), c12(commit)
+	}
+	p.Link = compareLink(gs(it, "source"), gs(prev, "commit"), commit)
+	m.report.NeedsOK = append(m.report.NeedsOK, p)
+	return nil
+}
+
+// packageOf is the npm or PyPI package and version an mcp, hook or tool item
+// runs, or why it has none to compare.
+func packageOf(kind string, it Item) (src, version, why string) {
+	switch kind {
+	case "mcp":
+		src, version, _ = mcpPackage(it)
+	case "hook":
+		if gs(it, "mode") != "managed" {
+			return "", "", "follows its binary"
+		}
+		src, version = gs(it, "installer"), gs(it, "version")
+	case "tool":
+		src, version = gs(it, "source"), gs(it, "version")
+		if strings.HasPrefix(src, "nix:") {
+			return "", "", "comes from Nix"
+		}
+	}
+	if !strings.HasPrefix(src, "npm:") && !strings.HasPrefix(src, "pypi:") {
+		return "", "", "not an npm or PyPI package"
+	}
+	if version == "" {
+		return "", "", "names no version"
+	}
+	return src, version, ""
+}
+
+func (m *mover) decidePackage(kind, name string) error {
+	it := m.z.Decls[kind][name]
+	src, version, why := packageOf(kind, it)
+	p := Pin{Kind: kind, Name: name, From: version}
+	if p.Reason = m.held(kind, name); p.Reason != "" {
+		m.report.Held = append(m.report.Held, p)
+		return nil
+	}
+	if p.Reason = why; why != "" {
+		m.report.Skipped = append(m.report.Skipped, p)
+		return nil
+	}
+	newest, ok, err := registryNewest(src, version)
+	if err != nil {
+		if !m.all() {
+			return lockErrf("%s %s: %s: %s", kind, name, src, oneLine(err))
+		}
+		p.Reason = "couldn't look for a newer one: " + oneLine(err)
+		m.report.Skipped = append(m.report.Skipped, p)
+		return nil
+	}
+	if !ok {
+		p.Reason = "its version isn't X.Y.Z"
+		m.report.Skipped = append(m.report.Skipped, p)
+		return nil
+	}
+	if newest == version {
+		return nil
+	}
+	p.To = newest
+	if fromCatalog(it) {
+		p.Reason = keptCatalog
+		m.report.Kept = append(m.report.Kept, p)
+		return nil
+	}
+	if m.all() {
+		p.Link = registryLink(src, newest)
+		m.report.NeedsOK = append(m.report.NeedsOK, p)
+		return nil
+	}
+	field, was, now := "version", version, newest
+	if kind == "mcp" {
+		// The package and version are one argument.
+		sep := "@"
+		if strings.HasPrefix(src, "pypi:") {
+			sep = "=="
+		}
+		_, pkg, _ := strings.Cut(src, ":")
+		field, was, now = "args", pkg+sep+version, pkg+sep+newest
+	}
+	if err := m.setValue(kind, name, field, was, now); err != nil {
+		if !errors.Is(err, edit.ErrNotFound) {
+			return err
+		}
+		p.Reason = fmt.Sprintf("piste can't edit its %s in %s; set it by hand", field, filepath.Base(gs(it, "_file")))
+		m.report.Kept = append(m.report.Kept, p)
+		return nil
+	}
+	if kind != "mcp" {
+		it["version"] = newest
+		return nil
+	}
+	args := append([]any{}, asList(it["args"])...)
+	for i, a := range args {
+		if a == was {
+			args[i] = now
+			break
+		}
+	}
+	it["args"] = args
+	return nil
+}
+
+// fromCatalog: the engine's agents.base.toml declares it, which an overlay
+// can't edit.
+func fromCatalog(it Item) bool { return filepath.Base(gs(it, "_file")) == baseManifest }
+
+// setValue edits one value of an item in the agents.toml that declares it (in
+// memory: UpdatePlan.Write writes the file).
+func (m *mover) setValue(kind, key, field, was, now string) error {
+	f := gs(m.z.Decls[kind][key], "_file")
+	text, ok := m.manifests[f]
+	if !ok {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+	for _, ks := range tpKinds {
+		if ks.name != kind {
+			continue
+		}
+		text, err := edit.SetTOMLValue(text, ks.path, ks.key, key, field, was, now)
+		if err != nil {
+			return err
+		}
+		m.manifests[f] = text
+	}
+	return nil
+}
+
+// moveRef sets an item's ref to tag, or says why it stays.
+func (m *mover) moveRef(kind, key, url, tag, dir string) (string, error) {
+	it := m.z.Decls[kind][key]
+	if why, err := m.blocked(it, url, tag, dir); why != "" || err != nil {
+		return why, err
+	}
+	err := m.setValue(kind, key, "ref", gs(it, "ref"), tag)
+	if errors.Is(err, edit.ErrNotFound) {
+		return fmt.Sprintf("piste can't edit its ref in %s; set it by hand", filepath.Base(gs(it, "_file"))), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	it["ref"] = tag
+	return "", nil
+}
+
+// blocked is why an item can't move to tag ("" when it can).
+func (m *mover) blocked(it Item, url, tag, dir string) (string, error) {
+	if fromCatalog(it) {
+		return keptCatalog, nil
+	}
+	ok, err := m.hasPath(url, tag, dir)
+	if err != nil || ok {
+		return "", err
+	}
+	return fmt.Sprintf("%s has no %s", tag, dir), nil
+}
+
+// newerTag is the newest tag with ref's prefix, "" when ref is it already or
+// isn't a version tag of the repo (a branch, a moving tag, a commit).
+func (m *mover) newerTag(url, ref string) (string, error) {
+	if _, ok := release.NewestTag(ref, nil); !ok {
+		return "", nil
+	}
+	tags, err := m.tagsOf(url)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := tags[ref]; !ok {
+		return "", nil
+	}
+	if newest, _ := release.NewestTag(ref, sortedKeys(tags)); newest != ref {
+		return newest, nil
+	}
+	return "", nil
+}
+
+// tagsOf is every tag of a repo with its commit.
+func (m *mover) tagsOf(url string) (map[string]string, error) {
+	if t, ok := m.tags[url]; ok {
+		return t, nil
+	}
+	out, errs, code, err := run([]string{"git", "ls-remote", "--tags", url}, 60*time.Second, nil, false)
+	if err != nil || code != 0 {
+		return nil, lockErrf("git ls-remote %s: %s", url, truncate(strings.TrimSpace(errs), 200))
+	}
+	tags := map[string]string{}
+	peeled := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		sha, ref, _ := strings.Cut(line, "\t")
+		name, ok := strings.CutPrefix(ref, "refs/tags/")
+		if !ok {
+			continue
+		}
+		// An annotated tag's commit is on its ^{} line.
+		name, isPeeled := strings.CutSuffix(name, "^{}")
+		if isPeeled || !peeled[name] {
+			tags[name], peeled[name] = sha, isPeeled
+		}
+	}
+	m.tags[url] = tags
+	return tags, nil
+}
+
+// resolve is LsRemote, from the tags already listed where it can be.
+func (m *mover) resolve(url, ref string) (string, error) {
+	if sha, ok := m.tags[url][ref]; ok {
+		return sha, nil
+	}
+	return LsRemote(url, ref)
+}
+
+// hasPath: the repo has dir at tag. It fetches that one commit's trees, not
+// its files (a server that can't filter sends the files too).
+func (m *mover) hasPath(url, tag, dir string) (bool, error) {
+	dir = path.Clean(dir)
+	if dir == "." {
+		return true, nil
+	}
+	ref := "refs/tags/" + tag
+	repo, ok := m.trees[url+" "+tag]
+	if !ok {
+		if m.tmp == "" {
+			var err error
+			if m.tmp, err = os.MkdirTemp("", "piste-agents-tags-"); err != nil {
+				return false, err
+			}
+		}
+		repo = filepath.Join(m.tmp, fmt.Sprint(len(m.trees)))
+		for _, argv := range [][]string{
+			{"git", "init", "--quiet", "--bare", repo},
+			{"git", "-C", repo, "fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", url, ref + ":" + ref},
+		} {
+			if _, errs, code, err := run(argv, 600*time.Second, nil, false); err != nil || code != 0 {
+				return false, lockErrf("fetch %s %s: %s", url, tag, truncate(strings.TrimSpace(errs), 300))
+			}
+		}
+		m.trees[url+" "+tag] = repo
+	}
+	out, errs, code, err := run([]string{"git", "-C", repo, "ls-tree", "--name-only", ref, "--", dir}, 60*time.Second, nil, false)
+	if err != nil || code != 0 {
+		return false, lockErrf("%s %s: %s", url, tag, truncate(strings.TrimSpace(errs), 300))
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// registryNewest is the newest stable version of an npm or PyPI package, from
+// version up: the registry's own latest, or the highest release when that one
+// is a pre-release. False when version isn't one piste can compare.
+func registryNewest(src, version string) (string, bool, error) {
+	if _, ok := release.NewestTag(version, nil); !ok {
+		return "", false, nil
+	}
+	kind, name, _ := strings.Cut(src, ":")
+	var latest string
+	var versions []string
+	if kind == "npm" {
+		o, err := registryJSON(RegistryBase["npm"] + "/" + name + "/latest")
+		if err != nil {
+			return "", false, err
+		}
+		latest = str(o.Get("version"))
+	} else {
+		o, err := registryJSON(RegistryBase["pypi"] + "/" + name + "/json")
+		if err != nil {
+			return "", false, err
+		}
+		info, _ := o.Get("info").(*Obj)
+		latest = str(info.Get("version"))
+		if rel, _ := o.Get("releases").(*Obj); rel != nil {
+			versions = rel.Keys
+		}
+	}
+	if release.IsVersionTag(latest) {
+		versions = []string{latest}
+	} else if kind == "npm" {
+		o, err := registryJSON(RegistryBase["npm"] + "/" + name)
+		if err != nil {
+			return "", false, err
+		}
+		if vs, _ := o.Get("versions").(*Obj); vs != nil {
+			versions = vs.Keys
+		}
+	}
+	newest, ok := release.NewestTag(version, versions)
+	return newest, ok, nil
+}
+
+// registryLink is a version's page on its registry.
+func registryLink(src, version string) string {
+	kind, name, _ := strings.Cut(src, ":")
+	if kind == "npm" {
+		return "https://www.npmjs.com/package/" + name + "/v/" + version
+	}
+	return "https://pypi.org/project/" + name + "/" + version + "/"
+}
+
+// compareLink is GitHub's page of what changed between two commits of a
+// source, "" when there is none.
+func compareLink(source, from, to string) string {
+	repo, ok := strings.CutPrefix(source, "github:")
+	if !ok {
+		git, _, _, err := rawGitHubSource(source)
+		if err != nil {
+			return ""
+		}
+		repo = strings.TrimSuffix(strings.TrimPrefix(git, "https://github.com/"), ".git")
+	}
+	if from == "" || to == "" {
+		return ""
+	}
+	return fmt.Sprintf("https://github.com/%s/compare/%s...%s", repo, c12(from), c12(to))
+}
+
+// sameMarket: a lock entry still matches its declaration.
+func sameMarket(e, it Item) bool { return eqv(e["source"], it["source"]) && eqv(e["ref"], it["ref"]) }
+
+// pinText is where an item is now: its tag or branch, else the locked commit.
+func pinText(it, locked Item) string {
+	if ref := gs(it, "ref"); ref != "" && !hex40.MatchString(ref) {
+		return ref
+	}
+	return c12(gs(locked, "commit"))
+}
+
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
