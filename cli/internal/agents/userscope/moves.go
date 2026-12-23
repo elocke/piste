@@ -39,6 +39,9 @@ type Report struct {
 	Held    []Pin // hold in agents.toml
 	Kept    []Pin // can't move
 	Skipped []Pin // not compared with anything newer
+	// Unreached are the skills whose repo couldn't be read: left as locked
+	// (UpdateOptions.SkipUnreachable).
+	Unreached []Pin
 }
 
 const (
@@ -51,13 +54,16 @@ type mover struct {
 	old           ByKind
 	names         map[string]bool // nil: everything
 	fromInstalled bool
-	installed     map[string]Item // Claude's marketplaces here (fromInstalled)
-	report        *Report
-	moves         map[string]bool   // "kind key"
-	manifests     map[string]string // agents.toml path -> its new text
-	tags          map[string]map[string]string
-	trees         map[string]string // "url tag" -> a repo with that tag
-	tmp           string
+	// skipUnreachable: a skill whose repo can't be read is reported in
+	// Unreached and doesn't end the update.
+	skipUnreachable bool
+	installed       map[string]Item // Claude's marketplaces here (fromInstalled)
+	report          *Report
+	moves           map[string]bool   // "kind key"
+	manifests       map[string]string // agents.toml path -> its new text
+	tags            map[string]map[string]string
+	trees           map[string]string // "url rev" -> a repo with that rev
+	tmp             string
 }
 
 func newMover(z *Zone, old ByKind, names map[string]bool, fromInstalled bool) *mover {
@@ -149,27 +155,66 @@ func (m *mover) decideSkills() error {
 			return err
 		}
 		newest, err := m.newerTag(url, gs(it, "ref"))
-		if err != nil {
-			return err
+		why := ""
+		if err == nil && newest != "" {
+			why, err = m.moveRef("skill", name, url, newest, skillDir(it))
 		}
-		if newest != "" {
-			dir := "."
-			if truthyT(it["path"]) {
-				dir = gs(it, "path")
-			}
-			why, err := m.moveRef("skill", name, url, newest, dir)
-			if err != nil {
+		if err != nil {
+			if !m.unreached(name, err) {
 				return err
 			}
-			if why != "" {
-				p.To, p.Reason = newest, why
-				m.report.Kept = append(m.report.Kept, p)
-				continue
-			}
+			continue
+		}
+		if why != "" {
+			p.To, p.Reason = newest, why
+			m.report.Kept = append(m.report.Kept, p)
+			continue
 		}
 		m.moves["skill "+name] = true
 	}
 	return nil
+}
+
+func skillDir(it Item) string {
+	if truthyT(it["path"]) {
+		return gs(it, "path")
+	}
+	return "."
+}
+
+// unreached reports a skill whose repo couldn't be read, to be left as locked;
+// false when the update doesn't go past that.
+func (m *mover) unreached(name string, err error) bool {
+	if !m.skipUnreachable {
+		return false
+	}
+	p := Pin{Kind: "skill", Name: name, From: pinText(m.z.Decls["skill"][name], m.old["skill"][name]), Reason: oneLine(err)}
+	m.report.Unreached = append(m.report.Unreached, p)
+	return true
+}
+
+// newestSkill is the commit a skill's ref is at now. A branch can drop the
+// skill's path as a tag can (the same lock entry, a new commit): then the
+// commit stays the locked one and the skill is reported in Kept.
+func (m *mover) newestSkill(name, url string, prev Item) (string, error) {
+	it := m.z.Decls["skill"][name]
+	commit, err := m.resolve(url, gs(it, "ref"))
+	was := gs(prev, "commit")
+	if err != nil || was == "" || was == commit || !sameSkill(prev, it) {
+		return commit, err
+	}
+	dir := skillDir(it)
+	ok, err := m.hasPath(url, commit, dir)
+	if err != nil || ok {
+		return commit, err
+	}
+	at := "its newest commit"
+	if ref := gs(it, "ref"); ref != "" {
+		at = ref
+	}
+	m.report.Kept = append(m.report.Kept, Pin{Kind: "skill", Name: name, From: pinText(it, prev), To: c12(commit),
+		Reason: fmt.Sprintf("%s has no %s", at, dir)})
+	return was, nil
 }
 
 // decideMarketplaces: a marketplace and its plugins are one item. Any of their
@@ -484,7 +529,7 @@ func (m *mover) blocked(it Item, url, tag, dir string) (string, error) {
 	if fromCatalog(it) {
 		return keptCatalog, nil
 	}
-	ok, err := m.hasPath(url, tag, dir)
+	ok, err := m.hasPath(url, "refs/tags/"+tag, dir)
 	if err != nil || ok {
 		return "", err
 	}
@@ -545,15 +590,19 @@ func (m *mover) resolve(url, ref string) (string, error) {
 	return LsRemote(url, ref)
 }
 
-// hasPath: the repo has dir at tag. It fetches that one commit's trees, not
-// its files (a server that can't filter sends the files too).
-func (m *mover) hasPath(url, tag, dir string) (bool, error) {
+// hasPath: the repo has dir at rev, a tag's ref or a commit. It fetches that
+// one commit's trees, not its files (a server that can't filter sends the
+// files too).
+func (m *mover) hasPath(url, rev, dir string) (bool, error) {
 	dir = path.Clean(dir)
 	if dir == "." {
 		return true, nil
 	}
-	ref := "refs/tags/" + tag
-	repo, ok := m.trees[url+" "+tag]
+	want := rev
+	if !hex40.MatchString(rev) {
+		want = rev + ":" + rev
+	}
+	repo, ok := m.trees[url+" "+rev]
 	if !ok {
 		if m.tmp == "" {
 			var err error
@@ -564,17 +613,17 @@ func (m *mover) hasPath(url, tag, dir string) (bool, error) {
 		repo = filepath.Join(m.tmp, fmt.Sprint(len(m.trees)))
 		for _, argv := range [][]string{
 			{"git", "init", "--quiet", "--bare", repo},
-			{"git", "-C", repo, "fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", url, ref + ":" + ref},
+			{"git", "-C", repo, "fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", url, want},
 		} {
 			if _, errs, code, err := run(argv, 600*time.Second, nil, false); err != nil || code != 0 {
-				return false, lockErrf("fetch %s %s: %s", url, tag, truncate(strings.TrimSpace(errs), 300))
+				return false, lockErrf("fetch %s %s: %s", url, rev, truncate(strings.TrimSpace(errs), 300))
 			}
 		}
-		m.trees[url+" "+tag] = repo
+		m.trees[url+" "+rev] = repo
 	}
-	out, errs, code, err := run([]string{"git", "-C", repo, "ls-tree", "--name-only", ref, "--", dir}, 60*time.Second, nil, false)
+	out, errs, code, err := run([]string{"git", "-C", repo, "ls-tree", "--name-only", rev, "--", dir}, 60*time.Second, nil, false)
 	if err != nil || code != 0 {
-		return false, lockErrf("%s %s: %s", url, tag, truncate(strings.TrimSpace(errs), 300))
+		return false, lockErrf("%s %s: %s", url, rev, truncate(strings.TrimSpace(errs), 300))
 	}
 	return strings.TrimSpace(out) != "", nil
 }

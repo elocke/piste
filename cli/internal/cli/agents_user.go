@@ -309,7 +309,7 @@ func printPins(w io.Writer, r userscope.Report) {
 	for _, g := range []struct {
 		title string
 		pins  []userscope.Pin
-	}{{"held", r.Held}, {"kept", r.Kept}} {
+	}{{"held", r.Held}, {"kept", r.Kept}, {"not reached, so left as locked", r.Unreached}} {
 		if len(g.pins) > 0 {
 			fmt.Fprintf(w, "\n%s:\n", g.title)
 			for _, p := range g.pins {

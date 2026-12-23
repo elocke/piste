@@ -201,7 +201,7 @@ func TestExtendsRootLocksItsOwn(t *testing.T) {
 	old["claude.plugin"]["mine@own"] = Item{"id": "mine@own", "version": "3.0.0"}
 	old["claude.plugin"]["commit-commands@claude-plugins-official"] = Item{"id": "commit-commands@claude-plugins-official", "version": "1.0.0"}
 	own1 := z.Own(own)
-	nw, _, _, err := Update(own1, old, map[string]bool{}, false, withOwn, os.Stderr, "nix", "claude")
+	nw, _, _, err := Update(own1, old, map[string]bool{}, false, false, withOwn, os.Stderr, "nix", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ scope = "user"
 	full["claude.plugin"]["polish@impeccable"] = Item{"id": "polish@impeccable", "version": "1.0.0"}
 	full["claude.plugin"]["feature-dev@claude-plugins-official"] = Item{"id": "feature-dev@claude-plugins-official", "version": "1.0.0"}
 	own1 := z.Own(own)
-	nw, _, _, err := Update(own1, full, map[string]bool{}, false, withOwn, os.Stderr, "nix", "claude")
+	nw, _, _, err := Update(own1, full, map[string]bool{}, false, false, withOwn, os.Stderr, "nix", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

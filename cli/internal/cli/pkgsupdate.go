@@ -2,7 +2,8 @@ package cli
 
 // piste pkgs update: this machine's packages up to date, within what its
 // overlay owns. In order: the checkout to the newest engine release and this
-// overlay's pin to it, the overlay's inputs, a build with the version diff,
+// overlay's pin to it, the overlay's inputs, its agent pins (pkgsagents.go),
+// a build with the version diff,
 // the switch (runSwitch, every check piste switch makes), then the declared
 // pnpm globals, on a Mac the declared Homebrew apps, and the after-switch
 // steps the overlay declares (piste.updateSteps).
@@ -11,7 +12,7 @@ package cli
 // Homebrew taps are store paths only a switch moves, and pnpm may be in the
 // new generation only. So a run that stops before the switch (a failed
 // build, a no, --no-switch) changes nothing on the machine: only the
-// overlay's flake.nix and flake.lock, left for the person to commit.
+// overlay's files, left for the person to commit.
 
 import (
 	"bytes"
@@ -41,21 +42,23 @@ type pkgsUpdateOpts struct {
 }
 
 // updateSteps are the parts of the run --only picks: nix is the engine, the
-// inputs, the build and the switch.
-type updateSteps struct{ nix, pnpm, brew, steps bool }
+// inputs, the build and the switch; agents the overlay's agent pins.
+type updateSteps struct{ nix, agents, pnpm, brew, steps bool }
 
 // stepsFor is what --only picks (every step, when none is named); brew is a
 // Mac's only, and one whose config manages Homebrew (without --only, the
 // brew step skips itself when it doesn't).
 func stepsFor(only []string, darwin bool) (updateSteps, error) {
 	if len(only) == 0 {
-		return updateSteps{nix: true, pnpm: true, brew: darwin, steps: true}, nil
+		return updateSteps{nix: true, agents: true, pnpm: true, brew: darwin, steps: true}, nil
 	}
 	var s updateSteps
 	for _, o := range only {
 		switch o {
 		case "nix":
 			s.nix = true
+		case "agents":
+			s.agents = true
 		case "pnpm":
 			s.pnpm = true
 		case "brew":
@@ -69,7 +72,7 @@ func stepsFor(only []string, darwin bool) (updateSteps, error) {
 		case "steps":
 			s.steps = true
 		default:
-			return updateSteps{}, fmt.Errorf("--only %q: it takes nix, pnpm, brew or steps", o)
+			return updateSteps{}, fmt.Errorf("--only %q: it takes nix, agents, pnpm, brew or steps", o)
 		}
 	}
 	return s, nil
@@ -84,18 +87,22 @@ func newPkgsUpdate(a *App) *cobra.Command {
 			"  1. the checkout to the newest piste release (a checkout on a branch pulls it),\n" +
 			"     and this overlay's engine pin to that release;\n" +
 			"  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;\n" +
-			"  3. a build, with the version changes against the current generation (nh's\n" +
+			"  3. the overlay's agent pins, if it has an agents/agents.lock: text skills\n" +
+			"     move, newer pins of what runs code are listed with the command that moves\n" +
+			"     them (piste agents update), and held pins stay;\n" +
+			"  4. a build, with the version changes against the current generation (nh's\n" +
 			"     dry switch; without nh, a plain build);\n" +
-			"  4. the switch, once you say yes, with every check piste switch makes;\n" +
-			"  5. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared\n" +
+			"  5. the switch, once you say yes, with every check piste switch makes;\n" +
+			"  6. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared\n" +
 			"     Homebrew formulae and casks that brew lists as outdated;\n" +
-			"  6. last, the after-switch steps of piste.updateSteps, if it declares any.\n\n" +
+			"  7. last, the after-switch steps of piste.updateSteps, if it declares any.\n\n" +
 			"Nothing on this machine changes before the switch: after a failed build, a no or\n" +
-			"--no-switch, only the checkout and the overlay's flake.nix and flake.lock have\n" +
-			"moved, the overlay's for you to commit once they work. Other overlays keep their\n" +
-			"engine pins (piste update moves them). A pnpm or Homebrew upgrade or a step that\n" +
-			"fails is named, the run goes on, and it exits 1. --only pnpm, brew or steps runs\n" +
-			"against what is switched now, with no build. --dry-run runs the steps' checks.",
+			"--no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,\n" +
+			"agents/) have moved, the overlay's for you to commit once they work. Other\n" +
+			"overlays keep their engine pins (piste update moves them). Agent pins, a pnpm or\n" +
+			"Homebrew upgrade or a step that fails is named, the run goes on, and it exits 1.\n" +
+			"--only agents moves the pins alone; --only pnpm, brew or steps runs against what\n" +
+			"is switched now, with no build. --dry-run runs the steps' checks.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return a.pkgsUpdate(o)
@@ -104,7 +111,7 @@ func newPkgsUpdate(a *App) *cobra.Command {
 	f := c.Flags()
 	f.BoolVarP(&o.yes, "yes", "y", false, "switch without asking")
 	f.BoolVar(&o.noSwitch, "no-switch", false, "stop after the build: nothing on this machine changes")
-	f.StringSliceVar(&o.only, "only", nil, "only these steps: nix (the engine, inputs, build and switch), pnpm, brew or steps (repeatable)")
+	f.StringSliceVar(&o.only, "only", nil, "only these steps: nix (the engine, inputs, build and switch), agents, pnpm, brew or steps (repeatable)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the moves and the upgrades, and change nothing")
 	f.BoolVar(&o.greedy, "greedy", false, "also upgrade the casks that update themselves (brew upgrade --greedy)")
 	return c
@@ -132,12 +139,14 @@ var (
 // above), so a nix step that fails or stops keeps them from running.
 func pkgsSteps() []pkgsStep {
 	nix := func(s updateSteps) bool { return s.nix }
+	agents := func(s updateSteps) bool { return s.agents }
 	pnpm := func(s updateSteps) bool { return s.pnpm }
 	brew := func(s updateSteps) bool { return s.brew }
 	steps := func(s updateSteps) bool { return s.steps }
 	return []pkgsStep{
 		{name: "release", picked: nix, run: (*updateRun).release, would: (*updateRun).release},
 		{name: "inputs", picked: nix, run: (*updateRun).inputs, would: (*updateRun).inputs},
+		{name: "agents", picked: agents, run: (*updateRun).agents, would: (*updateRun).agents},
 		{name: "build", picked: nix, run: (*updateRun).build},
 		{name: "switch", picked: nix, run: (*updateRun).switchNow},
 		{name: "pnpm", picked: pnpm, run: (*updateRun).pnpm, would: (*updateRun).pnpmWould},
@@ -224,9 +233,12 @@ func (r *updateRun) moved() []string {
 }
 
 // commitFiles names the overlay's files to commit: its flake.nix and
-// flake.lock, and whichever other file moved.
+// flake.lock when the inputs step ran, and whichever other file moved.
 func (r *updateRun) commitFiles(moved []string) string {
-	names := []string{"flake.nix", "flake.lock"}
+	var names []string
+	if slices.ContainsFunc(r.kept, func(k keptFile) bool { return filepath.Base(k.path) == "flake.nix" }) {
+		names = []string{"flake.nix", "flake.lock"}
+	}
 	for _, path := range moved {
 		rel, err := filepath.Rel(r.p.FlakeDir, path)
 		if err == nil && !slices.Contains(names, rel) {
@@ -234,6 +246,9 @@ func (r *updateRun) commitFiles(moved []string) string {
 		}
 	}
 	last := len(names) - 1
+	if last < 1 {
+		return strings.Join(names, "")
+	}
 	return strings.Join(names[:last], ", ") + " and " + names[last]
 }
 
@@ -280,8 +295,9 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 		return ExitError{1}
 	}
 	// Without the nix step there is no build to stop after: the upgrades
-	// would run, against --no-switch's promise.
-	if o.noSwitch && !picked.nix {
+	// would run, against --no-switch's promise. (The agent pins are only the
+	// overlay's files.)
+	if o.noSwitch && !picked.nix && (picked.pnpm || picked.brew || picked.steps) {
 		does := "pnpm or brew upgrades it"
 		if picked.steps {
 			does = "steps runs its after-switch steps"
@@ -298,9 +314,11 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	return r.runSteps(pkgsSteps(), picked)
 }
 
-// release finds this machine's overlay and moves the checkout to the newest
-// release. A git refusal stops before any overlay is touched.
-func (r *updateRun) release() error {
+// overlay finds this machine's overlay in the checkout, once.
+func (r *updateRun) overlay() error {
+	if r.name != "" {
+		return nil
+	}
 	a := r.a
 	p, err := a.plat()
 	if err != nil {
@@ -316,11 +334,21 @@ func (r *updateRun) release() error {
 		a.errorf(fmt.Sprintf("piste pkgs update moves an overlay of the piste checkout, and %s isn't one: run it in %s/overlays/<name>, or give --overlay <name>", p.FlakeDir, root))
 		return ExitError{1}
 	}
-	mv, err := a.moveCheckout(r.o.dryRun, []string{name})
+	r.p, r.root, r.name = p, root, name
+	return nil
+}
+
+// release moves the checkout to the newest release. A git refusal stops
+// before any overlay is touched.
+func (r *updateRun) release() error {
+	if err := r.overlay(); err != nil {
+		return err
+	}
+	mv, err := r.a.moveCheckout(r.o.dryRun, []string{r.name})
 	if err != nil {
 		return err
 	}
-	r.p, r.root, r.name, r.mv = p, root, name, mv
+	r.mv = mv
 	return nil
 }
 

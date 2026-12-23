@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -250,14 +251,28 @@ func jsonToTOML(v any) any {
 	return v
 }
 
+// pathOr is a skill's path, the repo's root when it names none.
+func pathOr(x Item) any {
+	if v, ok := x["path"]; ok {
+		return v
+	}
+	return "."
+}
+
+// sameSkill: a lock entry still matches its declaration.
+func sameSkill(e, it Item) bool {
+	return eqv(e["source"], it["source"]) && eqv(e["ref"], it["ref"]) && eqv(pathOr(e), pathOr(it))
+}
+
 // Update resolves the zone's pins: the new lock, what it left alone and why,
 // and the new text of each agents.toml whose refs or versions moved (nothing
 // is written). names nil = everything (--all), which moves text skills and
 // lists the rest; otherwise those items move and the others keep their
 // entries (an empty names only fills in what is missing). It updates z's
 // declarations to match. See mover for what moves.
-func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
+func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled, skipUnreachable bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
 	mv := newMover(z, old, names, fromInstalled)
+	mv.skipUnreachable = skipUnreachable
 	defer mv.close()
 	if err := mv.decide(obs); err != nil {
 		return nil, nil, nil, err
@@ -282,18 +297,16 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 		}
 		return false
 	}
-	pathOr := func(x Item) any {
-		if v, ok := x["path"]; ok {
-			return v
-		}
-		return "."
-	}
 	for _, name := range sortedKeys(z.Decls["skill"]) {
 		it := z.Decls["skill"][name]
-		same := func(e Item) bool {
-			return eqv(e["source"], it["source"]) && eqv(e["ref"], it["ref"]) && eqv(pathOr(e), pathOr(it))
-		}
+		same := func(e Item) bool { return sameSkill(e, it) }
 		if keep("skill", name, same) {
+			continue
+		}
+		if slices.ContainsFunc(mv.report.Unreached, func(p Pin) bool { return p.Name == name }) {
+			if e, ok := old["skill"][name]; ok {
+				nw["skill"][name] = e
+			}
 			continue
 		}
 		url, err := githubURL(gs(it, "source"))
@@ -303,8 +316,14 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 		prev := old["skill"][name]
 		commit := gs(prev, "commit")
 		if mv.held("skill", name) == "" || commit == "" || !eqv(prev["source"], it["source"]) || !eqv(prev["ref"], it["ref"]) {
-			if commit, err = mv.resolve(url, gs(it, "ref")); err != nil {
-				return nil, err
+			if commit, err = mv.newestSkill(name, url, prev); err != nil {
+				if !mv.unreached(name, err) {
+					return nil, err
+				}
+				if prev != nil {
+					nw["skill"][name] = prev
+				}
+				continue
 			}
 		}
 		if gs(prev, "commit") == commit && same(prev) && truthyT(prev["narHash"]) {
