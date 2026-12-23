@@ -244,7 +244,9 @@ If the build still fails and an input followed a release or an agent pin moved,
 `piste pkgs update` puts your `flake.nix`, `flake.lock`, `agents.toml` and
 `agents.lock` back to what the plain input update left, along with any hash it
 re-derived, and builds once more. It names what it rolled back, with the old and
-new version of each. Your piste release and the plain input update stay.
+new version of each. Your piste release and the plain input update stay, and so
+do lock changes that follow your own edits of `agents.toml`: a skill you
+declared, removed or changed. A marked hash that is stale without the moves too is re-derived again.
 
 - If that build works, the run switches and carries on. It names the rollback
   again at the end and exits with an error. The next run makes the same moves

@@ -36,6 +36,18 @@ func pathsOf(files []keptFile) []string {
 // what a file holds before the later steps change it.
 func (r *updateRun) inputsDone() { r.since = nil }
 
+// rollsBackTo is what a rollback leaves in a kept file; rollBackTo changes it,
+// for a step whose file also holds what isn't a move.
+func (r *updateRun) rollsBackTo(path string) []byte {
+	i := slices.IndexFunc(r.since, func(k keptFile) bool { return k.path == path })
+	return r.since[i].held
+}
+
+func (r *updateRun) rollBackTo(path string, held []byte) {
+	i := slices.IndexFunc(r.since, func(k keptFile) bool { return k.path == path })
+	r.since[i].held = held
+}
+
 // restoreSinceInputs puts those files back.
 func (r *updateRun) restoreSinceInputs() error {
 	for _, k := range changedFiles(r.since) {
@@ -54,9 +66,10 @@ func (r *updateRun) restoreSinceInputs() error {
 }
 
 // rollback follows a build that failed with exit code rc when follow or agents
-// had moved something: it puts the files back and builds once more, with no
-// fixes. A re-derived hash goes back too, as it may be a moved version's. A
-// build that then works lets the run go on, as a failed step.
+// had moved something: it puts the files back and builds without the moves. A
+// re-derived hash goes back too, as it may be a moved version's; one that was
+// stale without the moves is re-derived again by that build's fixes. A build
+// that then works lets the run go on, as a failed step.
 func (r *updateRun) rollback(rc int, build func() (int, error)) error {
 	a := r.a
 	what := slices.Concat(r.moves, r.rehashed)
@@ -65,7 +78,8 @@ func (r *updateRun) rollback(rc int, build func() (int, error)) error {
 	if err := r.restoreSinceInputs(); err != nil {
 		return err
 	}
-	again, err := build()
+	r.rehashed, r.rewritten = nil, nil // undone with the files
+	again, err := r.buildWith(pkgsBuildFixes(), build)
 	if err != nil {
 		return err
 	}
@@ -75,7 +89,9 @@ func (r *updateRun) rollback(rc int, build func() (int, error)) error {
 		return ExitError{1}
 	}
 	a.success("✓ Built without them")
-	// Said again at the end of the run, after all the switch prints.
+	// Said again at the end of the run, after all the switch prints, less the
+	// hashes that are back in.
+	what = slices.DeleteFunc(what, func(w string) bool { return slices.Contains(r.rehashed, w) })
 	r.rolledBack = func() { r.sayRolledBack(rc, what) }
 	return errStepFailed
 }

@@ -53,9 +53,6 @@ func (a *App) followedInputs(dir, flakeNix string) (found []followed, ok bool) {
 	return found, ok
 }
 
-// overlayDir is the directory of the overlay this run updates.
-func (r *updateRun) overlayDir() string { return filepath.Join(r.mv.Root, "overlays", r.name) }
-
 // follow moves each marked input to its newest release and locks it. One that
 // nix can't lock goes back to the tag it was on.
 func (r *updateRun) follow() error {

@@ -564,31 +564,34 @@ func TestUpdateRunMoved(t *testing.T) {
 	}
 }
 
-// A failed build is offered to each fix in order, once: after one that
-// changed something it runs again, until it succeeds or the fixes run out.
+// A failed build is offered to each fix in order, until that fix has nothing
+// left to change: after each change it runs again, until it succeeds or the
+// fixes run out.
 func TestBuildWithFixes(t *testing.T) {
 	broke := errors.New("broke")
 	for _, c := range []struct {
 		name  string
 		rcs   []int // each build's exit code, in order
-		fixes []bool
+		fixes []int // how many times each fix has something to change
 		calls []string
 		rc    int
 		err   error
 	}{
 		{name: "no fixes", rcs: []int{1}, calls: []string{"build"}, rc: 1},
-		{name: "a build that works", rcs: []int{0}, fixes: []bool{true}, calls: []string{"build"}},
-		{name: "fixed by the first", rcs: []int{1, 0}, fixes: []bool{true, true}, calls: []string{"build", "fix 0", "build"}},
-		{name: "nothing to fix", rcs: []int{1}, fixes: []bool{false}, calls: []string{"build", "fix 0"}, rc: 1},
-		{name: "fixed by the second", rcs: []int{1, 0}, fixes: []bool{false, true}, calls: []string{"build", "fix 0", "fix 1", "build"}},
-		{name: "never fixed", rcs: []int{1, 2, 3}, fixes: []bool{true, true}, calls: []string{"build", "fix 0", "build", "fix 1", "build"}, rc: 3},
+		{name: "a build that works", rcs: []int{0}, fixes: []int{1}, calls: []string{"build"}},
+		{name: "fixed by the first", rcs: []int{1, 0}, fixes: []int{1, 1}, calls: []string{"build", "fix 0", "build"}},
+		{name: "nothing to fix", rcs: []int{1}, fixes: []int{0}, calls: []string{"build", "fix 0"}, rc: 1},
+		{name: "fixed by the second", rcs: []int{1, 0}, fixes: []int{0, 1}, calls: []string{"build", "fix 0", "fix 1", "build"}},
+		{name: "never fixed", rcs: []int{1, 2, 3}, fixes: []int{1, 1}, calls: []string{"build", "fix 0", "build", "fix 0", "fix 1", "build", "fix 1"}, rc: 3},
+		{name: "fixed one thing at a time", rcs: []int{1, 1, 0}, fixes: []int{2}, calls: []string{"build", "fix 0", "build", "fix 0", "build"}},
 	} {
 		var calls []string
 		var fixes []buildFix
-		for i, changed := range c.fixes {
+		for i, left := range c.fixes {
 			fixes = append(fixes, func(*updateRun) (bool, error) {
 				calls = append(calls, fmt.Sprintf("fix %d", i))
-				return changed, nil
+				left--
+				return left >= 0, nil
 			})
 		}
 		rcs := c.rcs
