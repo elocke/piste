@@ -1,0 +1,104 @@
+# piste update-overlays from the Antigravity CLI's per-platform manifests
+# (@overlay-update manifest:antigravity-cli): version, and each platform's url
+# and sha512, are rewritten in platformMap. One platform failing writes nothing.
+env USER=tester
+cd ck
+exec git init -q
+
+# The replies are keyed by curl's sanitised URL: one file per platform manifest.
+cp $WORK/fx/linux-arm64.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+
+exec piste update-overlays --dry-run
+stdout '60-antigravity-cli +1\.6\.1 +1\.6\.3 +update available'
+grep 'version = "1.6.1"' pkgs/overlays/60-antigravity-cli.nix
+! grep '^gh ' $WORK/calls
+
+# One platform's manifest is missing: refused, the file untouched.
+rm $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +error: aarch64-linux'
+grep 'version = "1.6.1"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "old-aarch64-linux"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "old-aarch64-darwin"' pkgs/overlays/60-antigravity-cli.nix
+! grep 'new-' pkgs/overlays/60-antigravity-cli.nix
+
+# All four manifests: the file is rewritten.
+cp $WORK/fx/linux-arm64.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +1\.6\.3 +updated'
+grep 'version = "1.6.3"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "new-aarch64-darwin"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "new-x86_64-darwin"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "new-x86_64-linux"' pkgs/overlays/60-antigravity-cli.nix
+grep 'sha512 = "new-aarch64-linux"' pkgs/overlays/60-antigravity-cli.nix
+grep 'url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_x64.tar.gz";' pkgs/overlays/60-antigravity-cli.nix
+! grep 'old-' pkgs/overlays/60-antigravity-cli.nix
+! grep '1\.6\.1' pkgs/overlays/60-antigravity-cli.nix
+grep '^curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json$' $WORK/calls
+
+# Same version again: nothing to do.
+exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.3 +1\.6\.3 +up-to-date'
+grep 'sha512 = "new-x86_64-linux"' pkgs/overlays/60-antigravity-cli.nix
+
+-- fx/linux-arm64.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "new-aarch64-linux"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_darwin_arm64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-arm/cli_mac_arm64.tar.gz",
+  "sha512": "new-aarch64-darwin"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_darwin_amd64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-x64/cli_mac_x64.tar.gz",
+  "sha512": "new-x86_64-darwin"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_amd64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_x64.tar.gz",
+  "sha512": "new-x86_64-linux"
+}
+-- ck/.piste --
+-- ck/flake.nix --
+{ outputs = _: { }; }
+-- ck/pkgs/overlays/60-antigravity-cli.nix --
+# Not on GitHub: `piste update-overlays` reads its per-platform manifests and
+# rewrites version, url and sha512 in platformMap below.
+# @overlay-update manifest:antigravity-cli
+self: super:
+
+let
+  version = "1.6.1";
+
+  platformMap = {
+    "aarch64-darwin" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-arm/cli_mac_arm64.tar.gz";
+      sha512 = "old-aarch64-darwin";
+    };
+    "x86_64-darwin" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-x64/cli_mac_x64.tar.gz";
+      sha512 = "old-x86_64-darwin";
+    };
+    "x86_64-linux" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz";
+      sha512 = "old-x86_64-linux";
+    };
+    "aarch64-linux" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz";
+      sha512 = "old-aarch64-linux";
+    };
+  };
+
+  system = super.stdenv.hostPlatform.system;
+  platform = platformMap.${system} or (throw "antigravity-cli: unsupported platform ${system}");
+in
+{
+  antigravity-cli = super.hello;
+}
