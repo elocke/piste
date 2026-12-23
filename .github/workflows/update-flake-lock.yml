@@ -23,6 +23,36 @@ jobs:
           pr-labels: |
             dependencies
             automated
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.lock.outputs.pull-request-number != ''
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      # Overlay packages with @overlay-update metadata (rtk, the zellij
+      # plugins, herdr, the Antigravity CLI) move with the bump. The updater
+      # edits pkgs/overlays/*.nix only; its release lookups use GH_TOKEN. Its
+      # commit lands on the PR branch before the docs rebuild and the
+      # release cut, so the checks run on the commit that merges.
+      - name: Update overlay packages on the PR branch
+        if: steps.lock.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: update_flake_lock_action
+        run: |
+          set -euo pipefail
+          git fetch -q origin "$BRANCH"
+          git checkout -q -B "$BRANCH" "origin/$BRANCH"
+          (cd cli && go build -buildvcs=false -o "$RUNNER_TEMP/piste" ./cmd/piste)
+          "$RUNNER_TEMP/piste" update-overlays
+          git add pkgs/overlays
+          if git diff --cached --quiet; then
+            echo "Overlay packages: nothing to update."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "chore(deps): update overlay packages"
+          git push -q origin "HEAD:$BRANCH"
       # The bump moves nixpkgs, whose option types and renderer word
       # docs/options.md: when they change, the bump would fail its own
       # "docs/options.md is current" check and wait for a hand. Rebuild the
@@ -54,11 +84,6 @@ jobs:
       # (exit 3: Upgrading notes under Unreleased, or no release yet) leaves
       # the bump unreleased: it ships with the next minor. The tool is built,
       # not `go run`: go run turns exit 3 into 1.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: steps.lock.outputs.pull-request-number != ''
-        with:
-          go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
       - name: Cut a patch release on the PR branch
         if: steps.lock.outputs.pull-request-number != ''
         env:
