@@ -230,9 +230,10 @@ func (a *App) agentsUpdate(o *agentsOpts) *cobra.Command {
 			"`piste agents update` fills in missing entries. `update --all` moves every\n" +
 			"text skill: one with a version tag as its ref to the newest tag with the same\n" +
 			"prefix, pre-releases skipped (the new ref goes in agents.toml, too), one with\n" +
-			"no ref to the newest commit. It lists what runs code (hooks, MCP servers,\n" +
-			"tools, plugins with their marketplace) with the command that moves it:\n" +
-			"`update NAME…`. An item with `hold = \"why\"` in agents.toml never moves.\n\n" +
+			"no ref to the newest commit. Calendar tags (v2026.9.24) and semver ones\n" +
+			"(v0.23.0) don't move to each other. It lists what runs code (hooks, MCP\n" +
+			"servers, tools, plugins with their marketplace) with the command that moves\n" +
+			"it: `update NAME…`. An item with `hold = \"why\"` in agents.toml never moves.\n\n" +
 			"`--from-installed` pins plugins and marketplaces to what this machine has.",
 		RunE: func(cmd *cobra.Command, names []string) error {
 			p, err := userscope.PlanUpdate(userscope.UpdateOptions{
@@ -281,33 +282,42 @@ func (a *App) agentsUpdate(o *agentsOpts) *cobra.Command {
 	return c
 }
 
+// pinLine is a pin, where it is and what moves with it.
+func pinLine(p userscope.Pin) string {
+	s := p.Kind + " " + p.Name
+	switch {
+	case p.From != "" && p.To != "":
+		s += fmt.Sprintf(" (%s, newest %s)", p.From, p.To)
+	case p.From != "":
+		s += " (" + p.From + ")"
+	}
+	if len(p.With) > 0 {
+		s += ", with " + strings.Join(p.With, ", ")
+	}
+	return s
+}
+
+// printNeedsOK lists the newer pins that wait for an OK, each with its link and
+// the command that moves it.
+func printNeedsOK(w io.Writer, pins []userscope.Pin) {
+	if len(pins) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nneeds your OK (these run code, so only their name moves them):")
+	for _, p := range pins {
+		fmt.Fprintln(w, "  "+pinLine(p))
+		link := p.Link
+		if link == "" {
+			link = "no link to what changed"
+		}
+		fmt.Fprintln(w, "    "+link)
+		fmt.Fprintln(w, "    $ "+p.Command)
+	}
+}
+
 // printPins says what an update left where it was, and what moves it.
 func printPins(w io.Writer, r userscope.Report) {
-	item := func(p userscope.Pin) string {
-		s := p.Kind + " " + p.Name
-		switch {
-		case p.From != "" && p.To != "":
-			s += fmt.Sprintf(" (%s, newest %s)", p.From, p.To)
-		case p.From != "":
-			s += " (" + p.From + ")"
-		}
-		if len(p.With) > 0 {
-			s += ", with " + strings.Join(p.With, ", ")
-		}
-		return s
-	}
-	if len(r.NeedsOK) > 0 {
-		fmt.Fprintln(w, "\nneeds your OK (these run code, so only their name moves them):")
-		for _, p := range r.NeedsOK {
-			fmt.Fprintln(w, "  "+item(p))
-			link := p.Link
-			if link == "" {
-				link = "no link to what changed"
-			}
-			fmt.Fprintln(w, "    "+link)
-			fmt.Fprintln(w, "    $ "+p.Command)
-		}
-	}
+	printNeedsOK(w, r.NeedsOK)
 	for _, g := range []struct {
 		title string
 		pins  []userscope.Pin
@@ -315,7 +325,7 @@ func printPins(w io.Writer, r userscope.Report) {
 		if len(g.pins) > 0 {
 			fmt.Fprintf(w, "\n%s:\n", g.title)
 			for _, p := range g.pins {
-				fmt.Fprintf(w, "  %s: %s\n", item(p), p.Reason)
+				fmt.Fprintf(w, "  %s: %s\n", pinLine(p), p.Reason)
 			}
 		}
 	}

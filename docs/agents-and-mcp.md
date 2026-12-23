@@ -334,7 +334,8 @@ moves them with `--all`, too, since they already run here: Codex plugins to the
 installed version, whatever it is.
 
 A skill on a branch, or with no `ref`, also stays when its path is gone at the
-newest commit.
+newest commit. So does a marketplace you move by name, with its plugins, when
+its `marketplace.json` is gone there.
 
 ### In `piste pkgs update`
 
@@ -342,12 +343,16 @@ For an overlay with an `agents/agents.lock`, `piste pkgs update` runs
 `piste agents update --all` on it after the inputs and before the build, so the
 switch installs what moved. It uses the checkout's `agents.base.toml`, and lists
 what moved, what needs your OK (with the command), and what is held or kept.
-`--only agents` does that alone; `--dry-run` and `piste pkgs` say what would
-move and write nothing. Your `agents.toml` and `agents.lock` are left for you to
+When a build, a switch or an upgrade follows, what needs your OK is listed
+again at the end of the run. `--only agents` does that alone. Your `agents.toml` and `agents.lock` are left for you to
 commit.
 
-A skill whose repo can't be read is left as locked, the rest still move, and
-the command exits 1.
+`--dry-run` and `piste pkgs` say what would move and write nothing. They only
+look up refs and commits: no skill is prefetched, so its new `narHash` isn't
+shown, and no plugin is installed to read its version.
+
+A skill whose repo can't be read, or whose files Nix can't fetch, is left as
+locked and named with the reason, the rest still move, and the command exits 1.
 
 ### What the policy checks, and what it doesn't
 

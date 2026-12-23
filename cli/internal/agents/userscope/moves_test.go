@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func zoneOf(t *testing.T, text string) *Zone {
@@ -39,7 +40,7 @@ id = "mine@own"
 		{"free", "", c40b, "3.0.0"},
 		{"held", "hold = \"tested with 2.0.0\"\n", c40a, "2.0.0"},
 	} {
-		nw, r, _, err := Update(zoneOf(t, decls+c.hold), old, nil, true, false, withOwn, io.Discard, "nix", "claude")
+		nw, r, _, err := Update(zoneOf(t, decls+c.hold), old, nil, true, false, false, withOwn, io.Discard, "nix", "claude")
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -175,7 +176,7 @@ echo '{"installed": [
 			decls += "hold = \"tested with 1.0.0\"\n"
 		}
 	}
-	nw, r, _, err := Update(zoneOf(t, decls), old, nil, true, false, withOwn, io.Discard, "nix", "claude")
+	nw, r, _, err := Update(zoneOf(t, decls), old, nil, true, false, false, withOwn, io.Discard, "nix", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,5 +187,53 @@ echo '{"installed": [
 	}
 	if len(r.NeedsOK) != 0 || len(r.Held) != 1 {
 		t.Errorf("report %+v", r)
+	}
+}
+
+// A preview resolves a moving skill's commit without nix, says nothing of its
+// narHash, and can't be written.
+func TestPlanUpdatePreview(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "skills")
+	git := func(args ...string) {
+		t.Helper()
+		if _, errs, code, err := run(append([]string{"git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", repo}, args...), time.Minute, nil, false); err != nil || code != 0 {
+			t.Fatalf("git %v: %v %s", args, err, errs)
+		}
+	}
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+repo+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/skills.git")
+	zone := filepath.Join(dir, "agents")
+	if err := os.MkdirAll(zone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const lock = "version = 1\n\n[[skill]]\nname = \"one\"\nsource = \"github:acme/skills\"\npath = \".\"\ncommit = \"" + c40a + "\"\nnarHash = \"sha256-a\"\n"
+	for name, text := range map[string]string{
+		"agents.toml": "[[skill]]\nname = \"one\"\nsource = \"github:acme/skills\"\n",
+		"agents.lock": lock,
+	} {
+		if err := os.WriteFile(filepath.Join(zone, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := PlanUpdate(UpdateOptions{ZoneDir: zone, All: true, Preview: true, Observer: withOwn, Out: io.Discard,
+		Nix: filepath.Join(dir, "no-nix"), Claude: filepath.Join(dir, "no-claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Changes) != 1 || len(p.Changes[0].Diff) != 1 || !strings.HasPrefix(p.Changes[0].Diff[0], "commit: "+c40a+" -> ") {
+		t.Errorf("changes %v, want the commit alone", p.Changes)
+	}
+	if err := p.Write(); err == nil {
+		t.Error("a preview was written")
+	}
+	if b, _ := os.ReadFile(filepath.Join(zone, "agents.lock")); string(b) != lock {
+		t.Errorf("agents.lock is now\n%s", b)
 	}
 }

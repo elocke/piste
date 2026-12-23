@@ -1,7 +1,13 @@
 git ls-remote https://github.com/o/drift.git HEAD
+git init --quiet --bare $WORK/.tmp/piste-agents-tags-TMP/0
+git -C $WORK/.tmp/piste-agents-tags-TMP/0 fetch --quiet --depth=1 --no-tags --filter=blob:none https://github.com/o/drift.git dddddddddddddddddddddddddddddddddddddddd
+git -C $WORK/.tmp/piste-agents-tags-TMP/0 ls-tree --name-only dddddddddddddddddddddddddddddddddddddddd -- .claude-plugin/marketplace.json
 git ls-remote https://github.com/o/good.git HEAD
 git ls-remote https://github.com/o/new.git HEAD
 git ls-remote https://github.com/o/src.git HEAD
+git init --quiet --bare $WORK/.tmp/piste-agents-tags-TMP/1
+git -C $WORK/.tmp/piste-agents-tags-TMP/1 fetch --quiet --depth=1 --no-tags --filter=blob:none https://github.com/o/src.git ffffffffffffffffffffffffffffffffffffffff
+git -C $WORK/.tmp/piste-agents-tags-TMP/1 ls-tree --name-only ffffffffffffffffffffffffffffffffffffffff -- .claude-plugin/marketplace.json
 git ls-remote https://github.com/o/cfg.git refs/tags/main* refs/heads/main
 git clone --quiet https://github.com/o/good.git $WORK/.tmp/piste-agents-update-TMP/mirrors/good
 git -C $WORK/.tmp/piste-agents-update-TMP/mirrors/good rev-parse HEAD

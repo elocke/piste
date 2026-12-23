@@ -18,12 +18,16 @@ type UpdateOptions struct {
 	Names         []string
 	All           bool
 	FromInstalled bool
-	// SkipUnreachable reports a skill whose repo can't be read in Unreached
-	// and goes on with the rest.
+	// SkipUnreachable reports a skill whose repo can't be read, or that nix
+	// can't fetch, in Unreached and goes on with the rest.
 	SkipUnreachable bool
-	Observer        Observer
-	Out             io.Writer // progress
-	Nix, Claude     string
+	// Preview plans for showing only, without what is slow and only the lock
+	// needs: no prefetch of a moving skill (its narHash) and no scratch install
+	// of Claude plugins (their versions). Such a plan can't be written.
+	Preview     bool
+	Observer    Observer
+	Out         io.Writer // progress
+	Nix, Claude string
 }
 
 // UpdatePlan is a resolved update. Nothing is written until Write.
@@ -36,11 +40,13 @@ type UpdatePlan struct {
 	// Files is what Write writes, path to text: the agents.lock, and
 	// agents.toml when a ref or version in it moved.
 	Files map[string]string
+
+	preview bool
 }
 
 // PlanUpdate resolves an update of the zone at o.ZoneDir.
 func PlanUpdate(o UpdateOptions) (*UpdatePlan, error) {
-	p := &UpdatePlan{LockPath: filepath.Join(o.ZoneDir, "agents.lock"), Base: o.Base, Files: map[string]string{}}
+	p := &UpdatePlan{LockPath: filepath.Join(o.ZoneDir, "agents.lock"), Base: o.Base, Files: map[string]string{}, preview: o.Preview}
 	if p.Base == "" {
 		p.Base = installedBase(o.Manifest)
 	}
@@ -70,7 +76,7 @@ func PlanUpdate(o UpdateOptions) (*UpdatePlan, error) {
 			names[n] = true
 		}
 	}
-	nw, report, manifests, err := Update(z, old, names, o.FromInstalled, o.SkipUnreachable, o.Observer, o.Out, o.Nix, o.Claude)
+	nw, report, manifests, err := Update(z, old, names, o.FromInstalled, o.SkipUnreachable, o.Preview, o.Observer, o.Out, o.Nix, o.Claude)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +137,9 @@ func installedBase(manifest string) string {
 // the renames, so a full disk or a read-only file changes nothing. A rename
 // that fails puts back the ones before it.
 func (p *UpdatePlan) Write() (err error) {
+	if p.preview {
+		return errors.New("a preview of an update has no hashes to write")
+	}
 	type file struct {
 		path, tmp string
 		was       []byte // nil: there was no such file

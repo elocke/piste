@@ -117,6 +117,8 @@ elif tool == "git":
             print((d / ".git" / "HEAD").read_text())
         elif rest[:1] == ["checkout"]:
             (d / ".git" / "HEAD").write_text(rest[-1])
+        elif rest[:1] == ["ls-tree"]:
+            print(rest[-1])  # the repo has every path
 elif tool == "nix":
     print("error: hash mismatch in fixed-output derivation\n         specified: sha256-AAAA\n            got:    sha256-FAKEHASH0000000000000000000000000000000000=", file=sys.stderr)
     sys.exit(1)
@@ -175,8 +177,8 @@ run 10-update-installed update --zone agents --all --from-installed --base base/
 run 11-apply-noprune sync --manifest m.json --apply
 exit 0
 -- normalize.sh --
-# The update sandbox's temp dir name is random; the golden has it as TMP.
-for f in out/*; do sed 's/piste-agents-update-[A-Za-z0-9_]*/piste-agents-update-TMP/g' "$f" > "$f.t" && mv "$f.t" "$f"; done
+# The update's temp dir names are random; the golden has them as TMP.
+for f in out/*; do sed -E 's/piste-agents-(update|tags)-[A-Za-z0-9_]*/piste-agents-\1-TMP/g' "$f" > "$f.t" && mv "$f.t" "$f"; done
 -- base/agents.base.toml --
 # The shared catalog: a marketplace no plugin here names is not this zone's
 # (lib/agents.nix usedMarketplaces): not checked, locked or installed.

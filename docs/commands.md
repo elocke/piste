@@ -296,9 +296,10 @@ Resolve pins and rewrite agents/agents.lock (run inside a zone repo).
 `piste agents update` fills in missing entries. `update --all` moves every
 text skill: one with a version tag as its ref to the newest tag with the same
 prefix, pre-releases skipped (the new ref goes in agents.toml, too), one with
-no ref to the newest commit. It lists what runs code (hooks, MCP servers,
-tools, plugins with their marketplace) with the command that moves it:
-`update NAME…`. An item with `hold = "why"` in agents.toml never moves.
+no ref to the newest commit. Calendar tags (v2026.9.24) and semver ones
+(v0.23.0) don't move to each other. It lists what runs code (hooks, MCP
+servers, tools, plugins with their marketplace) with the command that moves
+it: `update NAME…`. An item with `hold = "why"` in agents.toml never moves.
 
 `--from-installed` pins plugins and marketplaces to what this machine has.
 ```

@@ -39,7 +39,8 @@ type Report struct {
 	Held    []Pin // hold in agents.toml
 	Kept    []Pin // can't move
 	Skipped []Pin // not compared with anything newer
-	// Unreached are the skills whose repo couldn't be read: left as locked
+	// Unreached are the skills whose repo couldn't be read, or whose files nix
+	// couldn't fetch: left as locked
 	// (UpdateOptions.SkipUnreachable).
 	Unreached []Pin
 }
@@ -57,19 +58,21 @@ type mover struct {
 	// skipUnreachable: a skill whose repo can't be read is reported in
 	// Unreached and doesn't end the update.
 	skipUnreachable bool
+	preview         bool            // UpdateOptions.Preview
 	installed       map[string]Item // Claude's marketplaces here (fromInstalled)
 	report          *Report
 	moves           map[string]bool   // "kind key"
 	manifests       map[string]string // agents.toml path -> its new text
 	refWas          map[string]string // skill -> its ref before the new tag
 	tags            map[string]map[string]string
+	seen            map[string]string // "url ref" -> its commit, for resolve
 	trees           map[string]string // "url rev" -> a repo with that rev
 	tmp             string
 }
 
 func newMover(z *Zone, old ByKind, names map[string]bool, fromInstalled bool) *mover {
 	return &mover{z: z, old: old, names: names, fromInstalled: fromInstalled, report: &Report{},
-		moves: map[string]bool{}, manifests: map[string]string{}, refWas: map[string]string{}, tags: map[string]map[string]string{}, trees: map[string]string{}}
+		moves: map[string]bool{}, manifests: map[string]string{}, refWas: map[string]string{}, tags: map[string]map[string]string{}, seen: map[string]string{}, trees: map[string]string{}}
 }
 
 func (m *mover) close() {
@@ -197,6 +200,18 @@ func (m *mover) unreached(name string, err error) bool {
 	return true
 }
 
+// leave gives up on moving a skill after err: its lock entry stays as it was,
+// so agents.toml must too. The error it returns ends the update.
+func (m *mover) leave(name string, err error) error {
+	if back := m.unmove(name); back != nil {
+		return back
+	}
+	if !m.unreached(name, err) {
+		return err
+	}
+	return nil
+}
+
 // unmove puts a skill's ref back to what it was before this update, in its
 // declaration and in the new text of its agents.toml, which is dropped when no
 // other edit is left in it.
@@ -231,18 +246,25 @@ func (m *mover) newestSkill(name, url string, prev Item) (string, error) {
 	if err != nil || was == "" || was == commit || !sameSkill(prev, it) {
 		return commit, err
 	}
-	dir := skillDir(it)
-	ok, err := m.hasPath(url, commit, dir)
-	if err != nil || ok {
+	why, err := m.vanished(url, gs(it, "ref"), commit, skillDir(it))
+	if err != nil || why == "" {
 		return commit, err
 	}
-	at := "its newest commit"
-	if ref := gs(it, "ref"); ref != "" {
-		at = ref
-	}
-	m.report.Kept = append(m.report.Kept, Pin{Kind: "skill", Name: name, From: pinText(it, prev), To: c12(commit),
-		Reason: fmt.Sprintf("%s has no %s", at, dir)})
+	m.report.Kept = append(m.report.Kept, Pin{Kind: "skill", Name: name, From: pinText(it, prev), To: c12(commit), Reason: why})
 	return was, nil
+}
+
+// vanished is why an item can't follow ref ("" is the default branch) to
+// commit: the repo has no dir there any more ("" when it does).
+func (m *mover) vanished(url, ref, commit, dir string) (string, error) {
+	ok, err := m.hasPath(url, commit, dir)
+	if err != nil || ok {
+		return "", err
+	}
+	if ref == "" {
+		ref = "its newest commit"
+	}
+	return fmt.Sprintf("%s has no %s", ref, dir), nil
 }
 
 // decideMarketplaces: a marketplace and its plugins are one item. Any of their
@@ -314,6 +336,7 @@ func (m *mover) decideMarketplaces(obs Observer) error {
 			m.report.Kept = append(m.report.Kept, p)
 			continue
 		}
+		var err error
 		if !strings.HasPrefix(gs(it, "source"), "url:") {
 			url, err := githubURL(gs(it, "source"))
 			if err != nil {
@@ -335,9 +358,48 @@ func (m *mover) decideMarketplaces(obs Observer) error {
 				}
 			}
 		}
+		if p.To, p.Reason, err = m.marketplaceGone(it, prev); err != nil {
+			return err
+		}
+		if p.Reason != "" {
+			m.report.Kept = append(m.report.Kept, p)
+			continue
+		}
 		moveAll()
 	}
 	return nil
+}
+
+// marketplaceGone is the newest commit of a marketplace locked as declared, and
+// why it can't move there, when its branch dropped its file ("" when it can).
+func (m *mover) marketplaceGone(it, prev Item) (newest, why string, err error) {
+	if len(prev) == 0 || !sameMarket(prev, it) {
+		return "", "", nil
+	}
+	url, ref, file, err := marketplaceAt(it)
+	if err != nil {
+		return "", "", err
+	}
+	commit, err := m.resolve(url, ref)
+	if err != nil {
+		return "", "", err
+	}
+	// The lock takes this commit, not one pushed after the check.
+	m.seen[url+" "+ref] = commit
+	if commit == gs(prev, "commit") {
+		return "", "", nil
+	}
+	why, err = m.vanished(url, ref, commit, file)
+	return c12(commit), why, err
+}
+
+// marketplaceAt is the repo, ref and file a marketplace is read from.
+func marketplaceAt(it Item) (url, ref, file string, err error) {
+	if src := gs(it, "source"); strings.HasPrefix(src, "url:") {
+		return rawGitHubSource(src)
+	}
+	url, err = githubURL(gs(it, "source"))
+	return url, gs(it, "ref"), pluginJSON, err
 }
 
 // heldGroup is the report line of marketplace p when it or one of its plugins
@@ -364,14 +426,7 @@ func (m *mover) heldGroup(p Pin, plugins []string) (Pin, bool) {
 
 // offerMarketplace reports a newer commit or tag of a locked marketplace.
 func (m *mover) offerMarketplace(p Pin, it, prev Item) error {
-	var url, ref string
-	var err error
-	if src := gs(it, "source"); strings.HasPrefix(src, "url:") {
-		url, ref, _, err = rawGitHubSource(src)
-	} else {
-		ref = gs(it, "ref")
-		url, err = githubURL(src)
-	}
+	url, ref, _, err := marketplaceAt(it)
 	if err != nil {
 		return err
 	}
@@ -679,12 +734,20 @@ func (m *mover) tagsOf(url string) (map[string]string, error) {
 	return tags, nil
 }
 
-// resolve is LsRemote, from the tags already listed where it can be.
+// resolve is LsRemote, from the tags already listed, or the commit seen
+// before, where it can be.
 func (m *mover) resolve(url, ref string) (string, error) {
 	if sha, ok := m.tags[url][ref]; ok {
 		return sha, nil
 	}
-	return LsRemote(url, ref)
+	if sha, ok := m.seen[url+" "+ref]; ok {
+		return sha, nil
+	}
+	sha, err := LsRemote(url, ref)
+	if err == nil && m.preview { // one question for the skills of one repo
+		m.seen[url+" "+ref] = sha
+	}
+	return sha, err
 }
 
 // hasPath: the repo has dir at rev, a tag's ref or a commit. It fetches that
