@@ -326,6 +326,22 @@ plugins, too. `hold` goes in `agents.toml` only, never in the lock.
 `--from-installed` pins plugins and marketplaces to what this machine has. It
 moves them with `--all`, too, since they already run here.
 
+A skill on a branch, or with no `ref`, also stays when its path is gone at the
+newest commit.
+
+### In `piste pkgs update`
+
+For an overlay with an `agents/agents.lock`, `piste pkgs update` runs
+`piste agents update --all` on it after the inputs and before the build, so the
+switch installs what moved. It uses the checkout's `agents.base.toml`, and lists
+what moved, what needs your OK (with the command), and what is held or kept.
+`--only agents` does that alone; `--dry-run` and `piste pkgs` say what would
+move and write nothing. Your `agents.toml` and `agents.lock` are left for you to
+commit.
+
+A skill whose repo can't be read is left as locked, the rest still move, and
+the command exits 1.
+
 ### What the policy checks, and what it doesn't
 
 With `[policy] unlisted = "deny"`, the build fails when a zone declares a

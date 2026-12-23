@@ -352,6 +352,7 @@ func (a *App) pkgsReport(p platform.Platform) {
 		fmt.Fprintln(a.Stdout, "No flake inputs of your own.")
 	}
 	a.followReport(flakeDir, string(flakeNix))
+	a.agentsReport(flakeDir)
 	fmt.Fprintln(a.Stdout)
 	items, declared, err := a.pnpmOutdated()
 	switch {

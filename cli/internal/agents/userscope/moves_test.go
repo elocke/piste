@@ -39,7 +39,7 @@ id = "mine@own"
 		{"free", "", c40b, "3.0.0"},
 		{"held", "hold = \"tested with 2.0.0\"\n", c40a, "2.0.0"},
 	} {
-		nw, r, _, err := Update(zoneOf(t, decls+c.hold), old, nil, true, withOwn, io.Discard, "nix", "claude")
+		nw, r, _, err := Update(zoneOf(t, decls+c.hold), old, nil, true, false, withOwn, io.Discard, "nix", "claude")
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

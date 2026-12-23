@@ -603,20 +603,24 @@ Bring this machine's packages up to date, within what its overlay owns:
      and this overlay's engine pin to that release;
   2. the overlay's inputs (nix flake update), nixpkgs-fresh included,
      and those marked to follow releases to their source's newest stable tag;
-  3. a build, with the version changes against the current generation (nh's
+  3. the overlay's agent pins, if it has an agents/agents.lock: text skills
+     move, newer pins of what runs code are listed with the command that moves
+     them (piste agents update), and held pins stay;
+  4. a build, with the version changes against the current generation (nh's
      dry switch; without nh, a plain build);
-  4. the switch, once you say yes, with every check piste switch makes;
-  5. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared
+  5. the switch, once you say yes, with every check piste switch makes;
+  6. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared
      Homebrew formulae and casks that brew lists as outdated;
-  6. last, the after-switch steps of piste.updateSteps, if it declares any.
+  7. last, the after-switch steps of piste.updateSteps, if it declares any.
 
 Nothing on this machine changes before the switch: after a failed build, a no or
---no-switch, only the checkout and the overlay's flake.nix and flake.lock have
-moved, the overlay's for you to commit once they work. Other overlays keep their
-engine pins (piste update moves them). A marked input that can't move, a
-pnpm or Homebrew upgrade or a step that fails is named, the run goes on, and it
-exits 1. --only pnpm, brew or steps runs against what is switched now, with no
-build. --dry-run runs the steps' checks.
+--no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,
+agents/) have moved, the overlay's for you to commit once they work. Other
+overlays keep their engine pins (piste update moves them). A marked input that
+can't move, agent pins, a pnpm or Homebrew upgrade or a step that fails is
+named, the run goes on, and it exits 1. --only agents moves the pins alone;
+--only pnpm, brew or steps runs against what is switched now, with no build.
+--dry-run runs the steps' checks.
 ```
 
 Flags:
@@ -625,7 +629,7 @@ Flags:
       --dry-run        print the moves and the upgrades, and change nothing
       --greedy         also upgrade the casks that update themselves (brew upgrade --greedy)
       --no-switch      stop after the build: nothing on this machine changes
-      --only strings   only these steps: nix (the engine, inputs, build and switch), pnpm, brew or steps (repeatable)
+      --only strings   only these steps: nix (the engine, inputs, build and switch), agents, pnpm, brew or steps (repeatable)
   -y, --yes            switch without asking
 ```
 

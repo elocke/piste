@@ -18,9 +18,12 @@ type UpdateOptions struct {
 	Names         []string
 	All           bool
 	FromInstalled bool
-	Observer      Observer
-	Out           io.Writer // progress
-	Nix, Claude   string
+	// SkipUnreachable reports a skill whose repo can't be read in Unreached
+	// and goes on with the rest.
+	SkipUnreachable bool
+	Observer        Observer
+	Out             io.Writer // progress
+	Nix, Claude     string
 }
 
 // UpdatePlan is a resolved update. Nothing is written until Write.
@@ -67,7 +70,7 @@ func PlanUpdate(o UpdateOptions) (*UpdatePlan, error) {
 			names[n] = true
 		}
 	}
-	nw, report, manifests, err := Update(z, old, names, o.FromInstalled, o.Observer, o.Out, o.Nix, o.Claude)
+	nw, report, manifests, err := Update(z, old, names, o.FromInstalled, o.SkipUnreachable, o.Observer, o.Out, o.Nix, o.Claude)
 	if err != nil {
 		return nil, err
 	}

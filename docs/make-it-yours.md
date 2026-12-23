@@ -211,8 +211,8 @@ piste pkgs            # what is behind, and who updates it; changes nothing
 piste pkgs update     # moves what is yours, shows the changes, offers the switch
 ```
 
-`piste pkgs update` does these, in order. Steps 1 to 4 stop the run at the
-first that fails:
+`piste pkgs update` does these, in order. Steps 1 to 5 stop the run at the
+first that fails, except the agent pins:
 
 1. Moves the checkout to the newest piste release, as `piste update` does, and
    your overlay's pin with it. Your other overlays keep their pins; it tells
@@ -222,22 +222,25 @@ first that fails:
    An input you [mark to follow releases](customising.md#an-input-that-follows-releases)
    moves to its newest release; one that can't is named, and the run goes on and
    exits with an error.
-3. Builds the machine and shows which versions change. A hash you
+3. Moves your overlay's [agent pins](agents-and-mcp.md#in-piste-pkgs-update), if
+   it has an `agents/agents.lock`, and lists what waits for your OK. If it
+   fails, it says so, the run goes on, and it exits with an error.
+4. Builds the machine and shows which versions change. A hash you
    [mark for it](customising.md#a-hash-piste-re-derives) is re-derived if it no
    longer matches.
-4. Asks before it switches, with all of `piste switch`'s checks.
-5. Only after a successful switch, upgrades your pnpm globals
+5. Asks before it switches, with all of `piste switch`'s checks.
+6. Only after a successful switch, upgrades your pnpm globals
    ([pnpm globals](customising.md#pnpm-globals)) and the Homebrew apps on a Mac.
    If one of those fails, it names it, carries on with the other, and exits
    with an error; the switch stays.
-6. Runs the steps your overlay declares, if any
+7. Runs the steps your overlay declares, if any
    ([Your own update steps](customising.md#your-own-update-steps)); one that
    fails is treated the same way.
 
 If it stops before the switch (a failed build, "no" at the question, or
 `--no-switch`), nothing on the machine has changed. Only the checkout (now on
-the newest release) and your overlay's `flake.nix` and `flake.lock` have;
-commit the overlay's two files once the machine works.
+the newest release) and your overlay's `flake.nix`, `flake.lock` and agent
+pins have; commit the overlay's files once the machine works.
 
 What it leaves alone: the pins inside the engine's and a team layer's own
 repositories. It moves your overlay to their newest release or commit, but
@@ -258,8 +261,9 @@ Useful flags:
 - `--dry-run` prints the moves and changes nothing.
 - `--no-switch` stops after the build and the list of changes.
 - `--yes` switches without asking.
-- `--only nix`, `--only pnpm` or `--only brew` (repeat it for two) runs just
-  that part. `pnpm` and `brew` upgrade what is switched now.
+- `--only nix`, `agents`, `pnpm`, `brew` or `steps` (repeat it for two) runs
+  just that part. `agents` moves the pins with no build; `pnpm`, `brew` and
+  `steps` work on what is switched now.
 - `--only brew` is an error on a machine that isn't a Mac, and on a Mac whose
   config turns Homebrew off (`homebrew.enable = false`).
 - `--greedy` also upgrades Mac apps that update themselves.

@@ -337,8 +337,9 @@ func TestPkgsUpdateSteps(t *testing.T) {
 		want   updateSteps
 		err    string
 	}{
-		{"all, Linux", nil, false, updateSteps{nix: true, pnpm: true, steps: true}, ""},
-		{"all, Mac", nil, true, updateSteps{nix: true, pnpm: true, brew: true, steps: true}, ""},
+		{"all, Linux", nil, false, updateSteps{nix: true, agents: true, pnpm: true, steps: true}, ""},
+		{"all, Mac", nil, true, updateSteps{nix: true, agents: true, pnpm: true, brew: true, steps: true}, ""},
+		{"agents", []string{"agents"}, false, updateSteps{agents: true}, ""},
 		{"pnpm", []string{"pnpm"}, false, updateSteps{pnpm: true}, ""},
 		{"steps", []string{"steps"}, false, updateSteps{steps: true}, ""},
 		{"nix and brew", []string{"nix", "brew"}, true, updateSteps{nix: true, brew: true}, ""},
@@ -488,14 +489,14 @@ func TestPkgsStepsOrder(t *testing.T) {
 		for _, c := range []struct {
 			name  string
 			picks updateSteps
-		}{{"nix", updateSteps{nix: true}}, {"pnpm", updateSteps{pnpm: true}}, {"brew", updateSteps{brew: true}}, {"steps", updateSteps{steps: true}}} {
+		}{{"nix", updateSteps{nix: true}}, {"agents", updateSteps{agents: true}}, {"pnpm", updateSteps{pnpm: true}}, {"brew", updateSteps{brew: true}}, {"steps", updateSteps{steps: true}}} {
 			if s.picked(c.picks) {
 				only = append(only, c.name)
 			}
 		}
 		got = append(got, s.name+":"+strings.Join(only, ","))
 	}
-	want := []string{"release:nix", "inputs:nix", "follow:nix", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
+	want := []string{"release:nix", "inputs:nix", "follow:nix", "agents:agents", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
 	}
