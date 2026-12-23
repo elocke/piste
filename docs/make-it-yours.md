@@ -227,7 +227,8 @@ first that fails, except the agent pins:
    fails, it says so, the run goes on, and it exits with an error.
 4. Builds the machine and shows which versions change. A hash you
    [mark for it](customising.md#a-hash-piste-re-derives) is re-derived if it no
-   longer matches.
+   longer matches. If it still fails, what moved in steps 2 and 3 is
+   [rolled back](#when-the-build-fails-after-a-move) and it builds once more.
 5. Asks before it switches, with all of `piste switch`'s checks.
 6. Only after a successful switch, upgrades your pnpm globals
    ([pnpm globals](customising.md#pnpm-globals)) and the Homebrew apps on a Mac.
@@ -236,6 +237,21 @@ first that fails, except the agent pins:
 7. Runs the steps your overlay declares, if any
    ([Your own update steps](customising.md#your-own-update-steps)); one that
    fails is treated the same way.
+
+### When the build fails after a move
+
+If the build still fails and an input followed a release or an agent pin moved,
+`piste pkgs update` puts your `flake.nix`, `flake.lock`, `agents.toml` and
+`agents.lock` back to what the plain input update left, along with any hash it
+re-derived, and builds once more. It names what it rolled back, with the old and
+new version of each. Your piste release and the plain input update stay.
+
+- If that build works, the run switches and carries on. It names the rollback
+  again at the end and exits with an error. The next run makes the same moves
+  again, so fix your overlay,
+  [hold the pin](agents-and-mcp.md#in-piste-pkgs-update) or unmark the input
+  first.
+- If it fails too, nothing is switched and the run exits with an error.
 
 If it stops before the switch (a failed build, "no" at the question, or
 `--no-switch`), nothing on the machine has changed. Only the checkout (now on

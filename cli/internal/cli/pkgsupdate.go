@@ -16,7 +16,6 @@ package cli
 // overlay's files, left for the person to commit.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -100,12 +99,16 @@ func newPkgsUpdate(a *App) *cobra.Command {
 			"  7. last, the after-switch steps of piste.updateSteps, if it declares any.\n\n" +
 			"Nothing on this machine changes before the switch: after a failed build, a no or\n" +
 			"--no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,\n" +
-			"agents/) have moved, the overlay's for you to commit once they work. Other\n" +
-			"overlays keep their engine pins (piste update moves them). A marked input that\n" +
-			"can't move, agent pins, a pnpm or Homebrew upgrade or a step that fails is\n" +
-			"named, the run goes on, and it exits 1. --only agents moves the pins alone;\n" +
-			"--only pnpm, brew or steps runs against what is switched now, with no build.\n" +
-			"--dry-run runs the steps' checks.",
+			"agents/) have moved, the overlay's for you to commit once they work.\n\n" +
+			"A build that still fails with a release-following input or an agent pin\n" +
+			"moved has those rolled back, with any re-derived hash, and is run once more\n" +
+			"with only the plain input update. What was rolled back is named, a build\n" +
+			"that then works is switched as usual, and the run exits 1.\n\n" +
+			"Other overlays keep their engine pins (piste update moves them). A marked\n" +
+			"input that can't move, agent pins, a pnpm or Homebrew upgrade or a step that\n" +
+			"fails is named, the run goes on, and it exits 1. --only agents moves the pins\n" +
+			"alone; --only pnpm, brew or steps runs against what is switched now, with no\n" +
+			"build. --dry-run runs the steps' checks.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return a.pkgsUpdate(o)
@@ -201,8 +204,15 @@ type updateRun struct {
 	// overlay is marked for a fix to read it (hashfix.go).
 	built syncBuffer
 
-	// kept is what each file a step may move held before the run.
-	kept []keptFile
+	// kept is what each file a step may move held before the run, since what
+	// each held before the steps after inputs changed it (rollback.go).
+	kept, since []keptFile
+
+	// moves names what follow and agents moved, rehashed the hashes the build
+	// fix rewrote; rolledBack says what a failed build undid, when the run
+	// went on (nil: nothing).
+	moves, rehashed []string
+	rolledBack      func()
 }
 
 // keptFile is one file as the run first found it.
@@ -216,25 +226,18 @@ type keptFile struct {
 // file. The first record of a path stands.
 func (r *updateRun) keep(paths ...string) {
 	for _, path := range paths {
-		if slices.ContainsFunc(r.kept, func(k keptFile) bool { return k.path == path }) {
-			continue
-		}
 		b, err := os.ReadFile(path)
-		r.kept = append(r.kept, keptFile{path: path, held: b, existed: err == nil})
+		k := keptFile{path: path, held: b, existed: err == nil}
+		for _, list := range []*[]keptFile{&r.kept, &r.since} {
+			if !slices.ContainsFunc(*list, func(o keptFile) bool { return o.path == path }) {
+				*list = append(*list, k)
+			}
+		}
 	}
 }
 
-// moved are the kept files that have changed since.
-func (r *updateRun) moved() []string {
-	var paths []string
-	for _, k := range r.kept {
-		b, err := os.ReadFile(k.path)
-		if (err == nil) != k.existed || !bytes.Equal(b, k.held) {
-			paths = append(paths, k.path)
-		}
-	}
-	return paths
-}
+// moved are the kept files that have changed since the run began.
+func (r *updateRun) moved() []string { return pathsOf(changedFiles(r.kept)) }
 
 // commitFiles names the overlay's files to commit: its flake.nix and
 // flake.lock when the inputs step ran, and whichever other file moved.
@@ -311,6 +314,9 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	}
 	r := &updateRun{a: a, o: o}
 	defer func() {
+		if r.rolledBack != nil {
+			r.rolledBack()
+		}
 		if moved := r.moved(); len(moved) > 0 {
 			a.info(fmt.Sprintf("Commit overlays/%s's %s once it works.", r.name, r.commitFiles(moved)))
 		}
@@ -367,6 +373,7 @@ func (r *updateRun) inputs() error {
 		return ExitError{1}
 	}
 	a.otherPins(r.mv.Root, r.name, r.mv.Newest)
+	r.inputsDone()
 	return nil
 }
 
@@ -409,6 +416,9 @@ func (r *updateRun) build() error {
 	rc, err := r.buildWith(pkgsBuildFixes(), build)
 	if err != nil {
 		return err
+	}
+	if rc != 0 && len(r.moves) > 0 {
+		return r.rollback(rc, build)
 	}
 	if rc != 0 {
 		a.errorf(fmt.Sprintf("Build failed (exit code %d): nothing on this machine changed.", rc))

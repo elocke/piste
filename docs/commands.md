@@ -615,12 +615,18 @@ Bring this machine's packages up to date, within what its overlay owns:
 
 Nothing on this machine changes before the switch: after a failed build, a no or
 --no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,
-agents/) have moved, the overlay's for you to commit once they work. Other
-overlays keep their engine pins (piste update moves them). A marked input that
-can't move, agent pins, a pnpm or Homebrew upgrade or a step that fails is
-named, the run goes on, and it exits 1. --only agents moves the pins alone;
---only pnpm, brew or steps runs against what is switched now, with no build.
---dry-run runs the steps' checks.
+agents/) have moved, the overlay's for you to commit once they work.
+
+A build that still fails with a release-following input or an agent pin
+moved has those rolled back, with any re-derived hash, and is run once more
+with only the plain input update. What was rolled back is named, a build
+that then works is switched as usual, and the run exits 1.
+
+Other overlays keep their engine pins (piste update moves them). A marked
+input that can't move, agent pins, a pnpm or Homebrew upgrade or a step that
+fails is named, the run goes on, and it exits 1. --only agents moves the pins
+alone; --only pnpm, brew or steps runs against what is switched now, with no
+build. --dry-run runs the steps' checks.
 ```
 
 Flags:
