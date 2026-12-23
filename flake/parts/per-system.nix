@@ -1653,6 +1653,112 @@
         fi
         mkdir $out; cp $CALLS $out/calls
       '';
+    # piste.updateSteps: empty by default, and then nothing is installed; a
+    # list adds the piste-update-steps script and no other package, on a
+    # Linux home, a Mac's and a devcontainer's.
+    checks.update-steps-option =
+      let
+        out = self.lib.mkFlake {
+          inputs = { };
+          self = { };
+          user = "t";
+          zone = "agent";
+          hosts = {
+            mac = {
+              system = "aarch64-darwin";
+              modules = [ { home-manager.users.t.home.stateVersion = "26.11"; } ];
+            };
+            "t@box" = {
+              system = "x86_64-linux";
+              roles = [ "dev" ];
+              modules = [ { home = { username = "t"; homeDirectory = "/home/t"; stateVersion = "26.11"; }; } ];
+            };
+          };
+        };
+        set = { piste.updateSteps = [ { name = "refresh-plugins"; run = "true"; } ]; };
+        box = out.homeConfigurations."t@box";
+        boxOn = (box.extendModules { modules = [ set ]; }).config;
+        mac = out.darwinConfigurations.mac;
+        macOn = mac.extendModules { modules = [ { home-manager.users.t = set; } ]; };
+        macHome = m: m.config.home-manager.users.t;
+        image = self.lib.mkDevcontainer { system = "x86_64-linux"; name = "update-steps"; modules = [ set ]; };
+        hasScript = c: lib.any (p: lib.getName p == "piste-update-steps") c.home.packages;
+        added = on: off: lib.length on.home.packages - lib.length off.home.packages;
+      in
+      assert lib.assertMsg (box.config.piste.updateSteps == [ ]) "update-steps-option: the default isn't [ ]";
+      assert lib.assertMsg (!hasScript box.config && !hasScript (macHome mac))
+        "update-steps-option: an empty list still installs piste-update-steps";
+      assert lib.assertMsg (hasScript boxOn && added boxOn box.config == 1)
+        "update-steps-option: a list doesn't add the script alone on a Linux home";
+      assert lib.assertMsg (hasScript (macHome macOn) && added (macHome macOn) (macHome mac) == 1)
+        "update-steps-option: a list doesn't add the script alone on a Mac's home";
+      assert lib.assertMsg (hasScript image.home.config)
+        "update-steps-option: a devcontainer's home doesn't take the option";
+      pkgs.runCommand "check-update-steps-option" { } "touch $out";
+    # piste-update-steps: list, check and run go in the declared order; check
+    # never runs a step; a step that fails (in any of its lines) is named,
+    # the rest still run, and it exits 1.
+    checks.${onLinux "piste-update-steps-script"} =
+      let
+        script = (import ../../lib/update-steps.nix).script {
+          inherit pkgs;
+          steps = [
+            { name = "zeta"; run = "echo run-zeta >> $CALLS"; check = "printf 'one behind\\ntwo behind'"; }
+            { name = "broken"; run = "false\necho past-the-failure >> $CALLS"; check = "echo no network >&2; exit 3"; }
+            { name = "bare"; run = "echo run-bare >> $CALLS; exit 4"; check = null; }
+            { name = "alpha"; run = "read -r answer; echo \"run-alpha $answer\" >> $CALLS"; check = "true"; }
+          ];
+        };
+        ok = (import ../../lib/update-steps.nix).script {
+          inherit pkgs;
+          steps = [ { name = "fine"; run = "new-tool"; check = "new-tool"; } ];
+        };
+      in
+      pkgs.runCommand "check-piste-update-steps-script" { } ''
+        export HOME=$TMPDIR CALLS=$TMPDIR/calls
+        : > $CALLS
+        steps=${script}/bin/piste-update-steps
+        $steps list > got
+        printf 'zeta\nbroken\nbare\nalpha\n' > want
+        diff want got
+
+        rc=0; $steps check > got 2> err || rc=$?
+        [ $rc -eq 1 ]
+        cat > want <<'EOF'
+        zeta: one behind
+        zeta: two behind
+        broken: no network
+        bare: no check declared; it would run
+        alpha: nothing to report
+        EOF
+        diff want got
+        echo 'piste-update-steps: failed: broken (exit 3)' > want
+        diff want err
+        [ ! -s $CALLS ]
+
+        rc=0; echo yes | $steps run > got 2> err || rc=$?
+        [ $rc -eq 1 ]
+        printf 'run-zeta\nrun-bare\nrun-alpha yes\n' > want
+        diff want $CALLS
+        printf 'zeta...\nbroken...\nbare...\nalpha...\n' > want
+        diff want got
+        echo 'piste-update-steps: failed: broken (exit 1), bare (exit 4)' > want
+        diff want err
+
+        # A tool that came with the switch is found, and success is exit 0.
+        mkdir -p $HOME/.nix-profile/bin
+        printf '#!${pkgs.runtimeShell}\necho found\n' > $HOME/.nix-profile/bin/new-tool
+        chmod +x $HOME/.nix-profile/bin/new-tool
+        ${ok}/bin/piste-update-steps check > got
+        echo 'fine: found' > want
+        diff want got
+        ${ok}/bin/piste-update-steps run
+
+        rc=0; $steps > got 2> err || rc=$?
+        [ $rc -eq 2 ]
+        grep -q '^usage: piste-update-steps list|check|run$' err
+        touch $out
+      '';
     # The starters' stateVersions are the releases at the engine's pin: a new
     # Mac starts at nix-darwin's newest system.stateVersion (not the engine's
     # mkDefault 4), and every new home at home-manager's release. A lock bump

@@ -20,6 +20,7 @@ changes in with it isn't released.
 
 ## Unreleased
 - `piste pkgs update` re-derives a fixed-output hash you mark in your overlay (`# piste: hash-for <derivation name>`): when the build fails with a mismatch for that derivation, it writes the hash nix got into the line and builds once more (docs/customising.md, *A hash piste re-derives*).
+- `piste.updateSteps`: a list of `{ name; run; check ? null; }` steps that `piste pkgs update` runs on this machine after the switch and the pnpm and Homebrew upgrades. A step that fails is named, the rest still run, and it exits 1; `--only steps` runs them again. `--dry-run` and `piste pkgs` show what their checks say. With none declared, nothing changes.
 - The Google Antigravity CLI (`agy`) pin moves with the automatic `flake.lock` bump: `piste update-overlays` reads its per-platform manifests, and the bump runs it, so rtk, the zellij plugins, herdr and `agy` update together in the bump's patch release.
 - Claude Code 2.1.355 (claude-code-nix input updated).
 - The engine's `implementer` role gains three prompt additions and the `adversarial-reviewer` one, for Claude Opus 5.6 (per Anthropic's prompting guide): a short plan and progress updates, no needless check-ins (every hard rule stays), and keeping a quote or code block indented under its bullet.

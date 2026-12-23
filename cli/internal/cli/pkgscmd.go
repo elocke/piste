@@ -34,10 +34,13 @@ func init() {
 // tests can point it elsewhere.
 var brewManifest = "/etc/piste/homebrew.json"
 
-// pnpmTool is the switched profile's piste-pnpm, looked up in
+// pnpmTool is the switched profile's piste-pnpm; "" when absent.
+func (a *App) pnpmTool() string { return profileTool("piste-pnpm") }
+
+// profileTool is a script of the switched profile, looked up in
 // $HOME/.nix-profile/bin, /etc/profiles/per-user/$USER/bin, then PATH; ""
 // when absent.
-func (a *App) pnpmTool() string {
+func profileTool(name string) string {
 	var dirs []string
 	if h := os.Getenv("HOME"); h != "" {
 		dirs = append(dirs, filepath.Join(h, ".nix-profile", "bin"))
@@ -46,12 +49,12 @@ func (a *App) pnpmTool() string {
 		dirs = append(dirs, filepath.Join("/etc/profiles/per-user", u, "bin"))
 	}
 	for _, d := range dirs {
-		f := filepath.Join(d, "piste-pnpm")
+		f := filepath.Join(d, name)
 		if st, err := os.Stat(f); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 			return f
 		}
 	}
-	if f, err := exec.LookPath("piste-pnpm"); err == nil {
+	if f, err := exec.LookPath(name); err == nil {
 		return f
 	}
 	return ""
@@ -88,6 +91,36 @@ func (a *App) pnpmDeclared() []string {
 		return nil
 	}
 	return strings.Fields(string(res.Stdout))
+}
+
+// stepsTool is the switched profile's piste-update-steps, the after-switch
+// steps of piste.updateSteps; "" when none is declared.
+func (a *App) stepsTool() string { return profileTool("piste-update-steps") }
+
+// stepsCheck prints what the after-switch steps' checks say, and nothing
+// when no step is declared; false when one failed. No step is run.
+func (a *App) stepsCheck() bool {
+	tool := a.stepsTool()
+	if tool == "" {
+		return true
+	}
+	res, err := a.runner().Run(context.Background(), execx.Cmd{Argv: []string{tool, "check"}})
+	if said := strings.TrimRight(string(res.Stdout), "\n"); said != "" {
+		fmt.Fprintln(a.Stdout, "After-switch steps:")
+		for _, l := range strings.Split(said, "\n") {
+			fmt.Fprintln(a.Stdout, "  "+l)
+		}
+	}
+	if err != nil {
+		// Its last stderr line names the checks that failed.
+		why := strings.TrimPrefix(tailLine(res.Stderr), "piste-update-steps: failed: ")
+		if why == "" {
+			why = err.Error()
+		}
+		a.warn("After-switch steps: piste-update-steps check failed: " + why)
+		return false
+	}
+	return true
 }
 
 // tailLine is b's last non-blank line, trimmed.
@@ -358,6 +391,8 @@ func (a *App) pkgsReport(p platform.Platform) {
 			fmt.Fprint(a.Stdout, s.Table([]string{"App", "Kind", "Version"}, rows))
 		}
 	}
+
+	a.stepsCheck()
 
 	// The engine.
 	a.heading("The engine (moves with piste releases)")

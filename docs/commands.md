@@ -601,14 +601,15 @@ Bring this machine's packages up to date, within what its overlay owns:
      dry switch; without nh, a plain build);
   4. the switch, once you say yes, with every check piste switch makes;
   5. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared
-     Homebrew formulae and casks that brew lists as outdated.
+     Homebrew formulae and casks that brew lists as outdated;
+  6. last, the after-switch steps of piste.updateSteps, if it declares any.
 
 Nothing on this machine changes before the switch: after a failed build, a no or
 --no-switch, only the checkout and the overlay's flake.nix and flake.lock have
 moved, the overlay's for you to commit once they work. Other overlays keep their
-engine pins (piste update moves them). A pnpm or Homebrew upgrade that fails is
-named, the run goes on, and it exits 1. --only pnpm or brew upgrades against
-what is switched now, with no build.
+engine pins (piste update moves them). A pnpm or Homebrew upgrade or a step that
+fails is named, the run goes on, and it exits 1. --only pnpm, brew or steps runs
+against what is switched now, with no build. --dry-run runs the steps' checks.
 ```
 
 Flags:
@@ -617,7 +618,7 @@ Flags:
       --dry-run        print the moves and the upgrades, and change nothing
       --greedy         also upgrade the casks that update themselves (brew upgrade --greedy)
       --no-switch      stop after the build: nothing on this machine changes
-      --only strings   only these steps: nix (the engine, inputs, build and switch), pnpm or brew (repeatable)
+      --only strings   only these steps: nix (the engine, inputs, build and switch), pnpm, brew or steps (repeatable)
   -y, --yes            switch without asking
 ```
 

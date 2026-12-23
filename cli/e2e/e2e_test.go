@@ -18,6 +18,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rogpeppe/go-internal/testscript"
@@ -72,6 +73,28 @@ func TestMain(m *testing.M) {
 	})
 }
 
+// withoutTool is path less the directories that hold tool. A script must
+// never find this machine's own piste-update-steps: it would run real updates.
+func withoutTool(path, tool string) string {
+	var dirs []string
+	for _, d := range filepath.SplitList(path) {
+		if _, err := os.Stat(filepath.Join(d, tool)); err != nil {
+			dirs = append(dirs, d)
+		}
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+func TestWithoutTool(t *testing.T) {
+	has, hasnt := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(has, "tool"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := withoutTool(has+string(os.PathListSeparator)+hasnt, "tool"); got != hasnt {
+		t.Errorf("withoutTool = %q, want %q", got, hasnt)
+	}
+}
+
 func TestE2E(t *testing.T) {
 	golden, err := filepath.Abs("testdata/golden")
 	if err != nil {
@@ -92,7 +115,7 @@ func TestE2E(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "ssh-keygen"), []byte(keygenShim), 0o755); err != nil {
 				return err
 			}
-			e.Setenv("PATH", bin+string(os.PathListSeparator)+e.Getenv("PATH"))
+			e.Setenv("PATH", bin+string(os.PathListSeparator)+withoutTool(e.Getenv("PATH"), "piste-update-steps"))
 			e.Setenv("HOME", filepath.Join(e.WorkDir, "home"))
 			e.Setenv("NO_COLOR", "1")
 			// No release check after a switch: it would reach a
