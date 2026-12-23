@@ -9,9 +9,12 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -224,61 +227,19 @@ func (a *App) agentsUpdate(o *agentsOpts) *cobra.Command {
 		Use:   "update [NAME...]",
 		Short: "Resolve pins and rewrite agents/agents.lock (run inside a zone repo)",
 		Long: "Resolve pins and rewrite agents/agents.lock (run inside a zone repo).\n\n" +
-			"`piste agents update` fills in missing entries; `update NAME…` moves those;\n" +
-			"`update --all` moves everything. `--from-installed`\n" +
-			"pins plugins and marketplaces to what this machine has.",
+			"`piste agents update` fills in missing entries. `update --all` moves every\n" +
+			"text skill: one with a version tag as its ref to the newest tag with the same\n" +
+			"prefix, pre-releases skipped (the new ref goes in agents.toml, too), one with\n" +
+			"no ref to the newest commit. Calendar tags (v2026.9.24) and semver ones\n" +
+			"(v0.23.0) don't move to each other. It lists what runs code (hooks, MCP\n" +
+			"servers, tools, plugins with their marketplace) with the command that moves\n" +
+			"it: `update NAME…`. An item with `hold = \"why\"` in agents.toml never moves.\n\n" +
+			"`--from-installed` pins plugins and marketplaces to what this machine has.",
 		RunE: func(cmd *cobra.Command, names []string) error {
-			b := base
-			if b == "" {
-				if mb, err := os.ReadFile(o.manifestPath()); err == nil {
-					if v, err := userscope.ParseOrdered(mb); err == nil {
-						if mo, ok := v.(*userscope.Obj); ok {
-							for _, e := range asList(mo.Get("thirdParty")) {
-								eo, _ := e.(*userscope.Obj)
-								if s, _ := eo.Get("file").(string); s == "agents.base.toml" {
-									b, _ = eo.Get("path").(string)
-									break
-								}
-							}
-						}
-					}
-				}
-			}
-			var files []string
-			if b != "" {
-				files = append(files, b)
-			}
-			own := filepath.Join(zoneDir, "agents.toml")
-			files = append(files, own)
-			lockPath := filepath.Join(zoneDir, "agents.lock")
-			zn, err := userscope.NewZone(files, nil)
-			// A root that extends its zone (an overlay's own agents/ beside
-			// its team layer's) locks only what it declares: the shared
-			// catalog's items are in the lock of the root with the policy.
-			extends := err == nil && zn.Extends(own)
-			if extends {
-				zn = zn.Own(own)
-			}
-			var old, nw userscope.ByKind
-			if err == nil {
-				old, err = userscope.LoadLock(lockPath)
-			}
-			if err == nil {
-				var sel map[string]bool
-				_, statErr := os.Stat(lockPath)
-				switch {
-				case !all && len(names) == 0 && statErr == nil:
-					sel = map[string]bool{} // only fill in what is missing
-				case all || len(names) == 0:
-					sel = nil
-				default:
-					sel = map[string]bool{}
-					for _, n := range names {
-						sel[n] = true
-					}
-				}
-				nw, err = userscope.Update(zn, old, sel, fromInstalled, userscope.RealObserver{Home: o.homeDir()}, a.Stdout, "nix", "claude")
-			}
+			p, err := userscope.PlanUpdate(userscope.UpdateOptions{
+				ZoneDir: zoneDir, Base: base, Manifest: o.manifestPath(), Names: names, All: all, FromInstalled: fromInstalled,
+				Observer: userscope.RealObserver{Home: o.homeDir()}, Out: a.Stdout, Nix: "nix", Claude: "claude",
+			})
 			var le userscope.LockError
 			if errors.As(err, &le) {
 				fmt.Fprintf(a.Stderr, "piste-agents update: %s\n", le.Msg)
@@ -287,51 +248,103 @@ func (a *App) agentsUpdate(o *agentsOpts) *cobra.Command {
 			if err != nil {
 				return fail(a.Stderr, err)
 			}
-			if extends {
-				// The catalog marketplaces its plugins name stay in this
-				// lock unless the policy root's lock pins them; that lock
-				// comes from the installed manifest when it is this zone's.
-				var taken userscope.ByKind
-				if _, statErr := os.Stat(o.manifestPath()); statErr == nil {
-					m, err := userscope.LoadManifest(o.manifestPath())
-					if err == nil {
-						taken, err = userscope.PolicyRootLock(m, zoneDir)
-					}
-					if err != nil {
-						return fail(a.Stderr, err)
-					}
-				}
-				nw = userscope.OwnLock(zn, nw, old, own, taken)
-			}
-			changes := userscope.LockChanges(old, nw)
-			if err := os.WriteFile(lockPath+".piste-tmp", []byte(userscope.DumpLock(nw, "")), 0o644); err != nil {
+			if err := p.Write(); err != nil {
 				return fail(a.Stderr, err)
 			}
-			if err := os.Rename(lockPath+".piste-tmp", lockPath); err != nil {
-				return fail(a.Stderr, err)
+			for _, ch := range p.Changes {
+				fmt.Fprintln(a.Stdout, ch)
 			}
-			if len(changes) > 0 {
-				fmt.Fprintln(a.Stdout, strings.Join(changes, "\n"))
-			} else {
+			if len(p.Changes) == 0 {
 				fmt.Fprintln(a.Stdout, "agents.lock: no changes")
 			}
-			bs := b
+			bs := p.Base
 			if bs == "" {
 				bs = "none"
 			}
-			if extends {
+			if p.Extends {
 				bs += "; this root extends its zone: its own items only"
 			}
-			fmt.Fprintf(a.Stdout, "wrote %s (base: %s)\n", lockPath, bs)
+			for _, f := range slices.Sorted(maps.Keys(p.Files)) {
+				if f != p.LockPath {
+					fmt.Fprintf(a.Stdout, "wrote %s (the refs and versions that moved)\n", f)
+				}
+			}
+			fmt.Fprintf(a.Stdout, "wrote %s (base: %s)\n", p.LockPath, bs)
+			printPins(a.Stdout, p.Report)
 			return nil
 		},
 	}
 	f := c.Flags()
-	f.BoolVar(&all, "all", false, "move every item")
+	f.BoolVar(&all, "all", false, "move every text skill, and list what else is newer")
 	f.StringVar(&zoneDir, "zone", "agents", "the zone's agents/ dir")
 	f.StringVar(&base, "base", "", "piste agents/agents.base.toml (default: this host's switched copy)")
 	f.BoolVar(&fromInstalled, "from-installed", false, "pin plugins/marketplaces to what this machine has")
 	return c
+}
+
+// pinLine is a pin, where it is and what moves with it.
+func pinLine(p userscope.Pin) string {
+	s := p.Kind + " " + p.Name
+	switch {
+	case p.From != "" && p.To != "":
+		s += fmt.Sprintf(" (%s, newest %s)", p.From, p.To)
+	case p.From != "":
+		s += " (" + p.From + ")"
+	}
+	if len(p.With) > 0 {
+		s += ", with " + strings.Join(p.With, ", ")
+	}
+	return s
+}
+
+// printNeedsOK lists the newer pins that wait for an OK, each with its link and
+// the command that moves it.
+func printNeedsOK(w io.Writer, pins []userscope.Pin) {
+	if len(pins) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nneeds your OK (these run code, so only their name moves them):")
+	for _, p := range pins {
+		fmt.Fprintln(w, "  "+pinLine(p))
+		link := p.Link
+		if link == "" {
+			link = "no link to what changed"
+		}
+		fmt.Fprintln(w, "    "+link)
+		fmt.Fprintln(w, "    $ "+p.Command)
+	}
+}
+
+// printPins says what an update left where it was, and what moves it.
+func printPins(w io.Writer, r userscope.Report) {
+	printNeedsOK(w, r.NeedsOK)
+	for _, g := range []struct {
+		title string
+		pins  []userscope.Pin
+	}{{"held", r.Held}, {"kept", r.Kept}, {"not reached, so left as locked", r.Unreached},
+		{"can't lock", r.Unlocked}, {"incomplete in agents.lock (an update fills it in)", r.Incomplete}} {
+		if len(g.pins) > 0 {
+			fmt.Fprintf(w, "\n%s:\n", g.title)
+			for _, p := range g.pins {
+				fmt.Fprintf(w, "  %s: %s\n", pinLine(p), p.Reason)
+			}
+		}
+	}
+	// One line per reason: a zone can have many items without a version.
+	var reasons []string
+	skipped := map[string][]string{}
+	for _, p := range r.Skipped {
+		if skipped[p.Reason] == nil {
+			reasons = append(reasons, p.Reason)
+		}
+		skipped[p.Reason] = append(skipped[p.Reason], p.Kind+" "+p.Name)
+	}
+	if len(reasons) > 0 {
+		fmt.Fprintln(w, "\nnot checked:")
+		for _, why := range reasons {
+			fmt.Fprintf(w, "  %s: %s\n", strings.Join(skipped[why], ", "), why)
+		}
+	}
 }
 
 func asList(v any) []any { l, _ := v.([]any); return l }

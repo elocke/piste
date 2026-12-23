@@ -1,0 +1,132 @@
+# agents.lock: machine-written by `piste agents update`; do not edit by hand.
+# Pins for every third-party item declared in agents.toml (+ the shared
+# agents.base.toml items this zone uses).
+version = 1
+
+[[skill]]
+name    = "fixed"
+source  = "github:example/skills"
+path    = "text/one"
+ref     = "697bdc239bf42ce76279db32c131bd1114a146bd"
+commit  = "697bdc239bf42ce76279db32c131bd1114a146bd"
+narHash = "sha256-of-697bdc239bf4"
+fetched = "2026-01-01"
+
+[[skill]]
+name    = "gone"
+source  = "github:example/skills"
+path    = "text/gone"
+ref     = "v1.0.0"
+commit  = "697bdc239bf42ce76279db32c131bd1114a146bd"
+narHash = "sha256-of-697bdc239bf4"
+fetched = "2026-01-01"
+
+[[skill]]
+name    = "held"
+source  = "github:example/skills"
+path    = "text/one"
+ref     = "v1.0.0"
+commit  = "697bdc239bf42ce76279db32c131bd1114a146bd"
+narHash = "sha256-of-697bdc239bf4"
+fetched = "2026-01-01"
+
+[[skill]]
+name    = "newest"
+source  = "github:example/skills"
+path    = "text/one"
+commit  = "8c941eb03e61f38b0583db35f390eb7ca24f75a3"
+narHash = "sha256-of-8c941eb03e61"
+fetched = "2026-01-01"
+
+[[skill]]
+name    = "one"
+source  = "github:example/skills"
+path    = "text/one"
+ref     = "v2.0.0"
+commit  = "1430da0c910afb3a44d02b052d20350abcc6b972"
+narHash = "sha256-of-1430da0c910a"
+fetched = "2026-01-01"
+
+[[skill]]
+name    = "prefixed"
+source  = "github:example/skills"
+path    = "text/one"
+ref     = "skill-v4.10.0"
+commit  = "1430da0c910afb3a44d02b052d20350abcc6b972"
+narHash = "sha256-of-1430da0c910a"
+fetched = "2026-01-01"
+
+[[claude.marketplace]]
+name    = "market"
+source  = "github:example/market"
+ref     = "v1.0.0"
+commit  = "e6b16e31edfb35e6c8eff02271c9473f3a3f0de7"
+fetched = "2026-01-01"
+
+[[claude.marketplace]]
+name    = "shared"
+source  = "github:example/market"
+ref     = "v1.0.0"
+commit  = "e6b16e31edfb35e6c8eff02271c9473f3a3f0de7"
+fetched = "2026-01-01"
+
+[[claude.plugin]]
+id           = "extra@shared"
+version      = "v1.0.0"
+fetched      = "2026-01-01"
+
+[[claude.plugin]]
+id           = "other@market"
+version      = "v1.0.0"
+fetched      = "2026-01-01"
+
+[[claude.plugin]]
+id           = "tool@market"
+version      = "v1.0.0"
+fetched      = "2026-01-01"
+
+[[codex.plugin]]
+id      = "helper@codex-market"
+version = "1.0.0"
+source  = "remote"
+fetched = "2026-01-01"
+
+[[mcp]]
+name      = "pysrv"
+package   = "pypi:py-srv"
+version   = "0.2.0"
+integrity = "sha256:py020"
+fetched   = "2026-01-01"
+
+[[mcp]]
+name      = "srv"
+package   = "npm:@example/srv"
+version   = "1.0.0"
+integrity = "sha512-srv100"
+fetched   = "2026-01-01"
+
+[[hook]]
+name      = "hooks"
+installer = "npm:@example/hooks"
+version   = "2.0.0"
+integrity = "sha512-hooks200"
+fetched   = "2026-01-01"
+
+[[tool]]
+name      = "cli"
+source    = "npm:example-cli"
+version   = "1.0.0"
+integrity = "sha512-cli100"
+fetched   = "2026-01-01"
+
+[[tool]]
+name      = "fromnix"
+source    = "nix:nixpkgs#hello"
+fetched   = "2026-01-01"
+
+[[tool]]
+name      = "held-tool"
+source    = "npm:example-cli"
+version   = "1.0.0"
+integrity = "sha512-cli100"
+fetched   = "2026-01-01"

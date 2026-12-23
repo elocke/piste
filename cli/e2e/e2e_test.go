@@ -3,7 +3,8 @@
 // Each testdata/*.txtar script runs the real piste entry point against
 // fixtures, with shims for the external tools (nix, sudo, darwin-rebuild,
 // nixos-rebuild, home-manager, sops, yq, claude, codex, brew, pnpm, ssh,
-// ssh-keygen, gh) on PATH. A shim
+// ssh-keygen, gh) on PATH. Beside them are only the host tools in hostTools:
+// the host's PATH is not passed through. A shim
 // appends its argv to $WORK/calls and prints $WORK/replies/<tool> if present,
 // so scripts assert the argv a command ran without touching a system. It
 // exits with $SHIM_EXIT_<TOOL>_<FIRST ARG> or $SHIM_EXIT_<TOOL> (0). With
@@ -17,7 +18,9 @@ package e2e
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rogpeppe/go-internal/testscript"
@@ -72,12 +75,84 @@ func TestMain(m *testing.M) {
 	})
 }
 
+// The host's own tools a script may run: git, a shell, the coreutils the
+// scripts and their fake tools call, and python3 (the fake claude / codex).
+// Nothing else on the host PATH is in reach, since a
+// real piste-pnpm, piste-update-steps or brew would change this machine.
+var hostTools = []string{
+	"git", "sh", "bash", "python3",
+	"awk", "basename", "cat", "chmod", "cmp", "cp", "cut", "date", "dirname",
+	"env", "find", "grep", "head", "id", "ln", "ls", "mkdir", "mktemp", "mv",
+	"readlink", "rm", "sed", "sleep", "sort", "tail", "touch", "tr", "uname",
+	"wc",
+}
+
+// hostBin is a directory holding a link to each of hostTools found on PATH.
+// A link rather than the tool's own directory: that one (a Nix profile's
+// bin, say) holds everything else installed there too. One this host lacks
+// is left out; a script that needs it says it isn't found.
+func hostBin(t *testing.T) string {
+	dir := t.TempDir()
+	for _, n := range hostTools {
+		p, err := exec.LookPath(n)
+		if err != nil {
+			continue
+		}
+		if p, err = filepath.Abs(p); err != nil {
+			t.Fatal(err)
+		}
+		// Not resolved further: a multi-call binary (coreutils) picks
+		// its tool by the name it is run as.
+		if err := os.Symlink(p, filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 func TestE2E(t *testing.T) {
+	testscript.Run(t, params(t))
+}
+
+// A tool in one of the host's PATH directories is never run by a script:
+// only shims, and the real tools the harness allows.
+func TestHostToolsStayOut(t *testing.T) {
+	host := t.TempDir()
+	ran := filepath.Join(t.TempDir(), "ran")
+	fake := "#!/bin/sh\necho \"$0 $*\" >> '" + ran + "'\n"
+	for _, n := range []string{"piste-pnpm", "piste-update-steps", "brew"} {
+		if err := os.WriteFile(filepath.Join(host, n), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", host+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := filepath.Join(t.TempDir(), "tripwire.txtar")
+	if err := os.WriteFile(script, []byte("! exec piste-pnpm upgrade\n! exec piste-update-steps run\nexec brew upgrade\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := params(t)
+	p.Dir, p.Files = "", []string{script}
+	// The group returns once its parallel scripts have run.
+	t.Run("script", func(t *testing.T) { testscript.Run(t, p) })
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Errorf("host tools ran:\n%s", b)
+	}
+}
+
+// params is how every script runs.
+func params(t *testing.T) testscript.Params {
+	host := hostBin(t)
+	// testscript's directory for the piste the scripts run. It stays apart
+	// from hostBin: a script drops it from PATH to run without a piste.
+	piste, err := exec.LookPath("piste")
+	if err != nil {
+		t.Fatal(err)
+	}
 	golden, err := filepath.Abs("testdata/golden")
 	if err != nil {
 		t.Fatal(err)
 	}
-	testscript.Run(t, testscript.Params{
+	return testscript.Params{
 		Dir: "testdata",
 		Setup: func(e *testscript.Env) error {
 			bin := filepath.Join(e.WorkDir, ".shims")
@@ -92,7 +167,7 @@ func TestE2E(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "ssh-keygen"), []byte(keygenShim), 0o755); err != nil {
 				return err
 			}
-			e.Setenv("PATH", bin+string(os.PathListSeparator)+e.Getenv("PATH"))
+			e.Setenv("PATH", strings.Join([]string{bin, filepath.Dir(piste), host}, string(os.PathListSeparator)))
 			e.Setenv("HOME", filepath.Join(e.WorkDir, "home"))
 			e.Setenv("NO_COLOR", "1")
 			// No release check after a switch: it would reach a
@@ -122,5 +197,5 @@ func TestE2E(t *testing.T) {
 			return os.MkdirAll(filepath.Join(e.WorkDir, "home"), 0o755)
 		},
 		Cmds: scripttest.WithGolden(nil),
-	})
+	}
 }

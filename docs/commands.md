@@ -293,15 +293,21 @@ Also takes the flags of `piste agents`.
 ```text
 Resolve pins and rewrite agents/agents.lock (run inside a zone repo).
 
-`piste agents update` fills in missing entries; `update NAME…` moves those;
-`update --all` moves everything. `--from-installed`
-pins plugins and marketplaces to what this machine has.
+`piste agents update` fills in missing entries. `update --all` moves every
+text skill: one with a version tag as its ref to the newest tag with the same
+prefix, pre-releases skipped (the new ref goes in agents.toml, too), one with
+no ref to the newest commit. Calendar tags (v2026.9.24) and semver ones
+(v0.23.0) don't move to each other. It lists what runs code (hooks, MCP
+servers, tools, plugins with their marketplace) with the command that moves
+it: `update NAME…`. An item with `hold = "why"` in agents.toml never moves.
+
+`--from-installed` pins plugins and marketplaces to what this machine has.
 ```
 
 Flags:
 
 ```text
-      --all              move every item
+      --all              move every text skill, and list what else is newer
       --base string      piste agents/agents.base.toml (default: this host's switched copy)
       --from-installed   pin plugins/marketplaces to what this machine has
       --zone string      the zone's agents/ dir (default "agents")
@@ -596,19 +602,32 @@ Bring this machine's packages up to date, within what its overlay owns:
 
   1. the checkout to the newest piste release (a checkout on a branch pulls it),
      and this overlay's engine pin to that release;
-  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;
-  3. a build, with the version changes against the current generation (nh's
+  2. the overlay's inputs (nix flake update), nixpkgs-fresh included,
+     and those marked to follow releases to their source's newest stable tag;
+  3. the overlay's agent pins, if it has an agents/agents.lock: text skills
+     move, newer pins of what runs code are listed with the command that moves
+     them (piste agents update), and held pins stay;
+  4. a build, with the version changes against the current generation (nh's
      dry switch; without nh, a plain build);
-  4. the switch, once you say yes, with every check piste switch makes;
-  5. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared
-     Homebrew formulae and casks that brew lists as outdated.
+  5. the switch, once you say yes, with every check piste switch makes;
+  6. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared
+     Homebrew formulae and casks that brew lists as outdated;
+  7. last, the after-switch steps of piste.updateSteps, if it declares any.
 
 Nothing on this machine changes before the switch: after a failed build, a no or
---no-switch, only the checkout and the overlay's flake.nix and flake.lock have
-moved, the overlay's for you to commit once they work. Other overlays keep their
-engine pins (piste update moves them). A pnpm or Homebrew upgrade that fails is
-named, the run goes on, and it exits 1. --only pnpm or brew upgrades against
-what is switched now, with no build.
+--no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,
+agents/) have moved, the overlay's for you to commit once they work.
+
+A build that still fails with a release-following input or an agent pin
+moved has those rolled back, with any re-derived hash, and is run once more
+with only the plain input update. What was rolled back is named, a build
+that then works is switched as usual, and the run exits 1.
+
+Other overlays keep their engine pins (piste update moves them). A marked
+input that can't move, agent pins, a pnpm or Homebrew upgrade or a step that
+fails is named, the run goes on, and it exits 1. --only agents moves the pins
+alone; --only pnpm, brew or steps runs against what is switched now, with no
+build. --dry-run runs the steps' checks.
 ```
 
 Flags:
@@ -617,7 +636,7 @@ Flags:
       --dry-run        print the moves and the upgrades, and change nothing
       --greedy         also upgrade the casks that update themselves (brew upgrade --greedy)
       --no-switch      stop after the build: nothing on this machine changes
-      --only strings   only these steps: nix (the engine, inputs, build and switch), pnpm or brew (repeatable)
+      --only strings   only these steps: nix (the engine, inputs, build and switch), agents, pnpm, brew or steps (repeatable)
   -y, --yes            switch without asking
 ```
 

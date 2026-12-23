@@ -9,29 +9,48 @@ import (
 // Input is the overlay input that pins the engine.
 const Input = "piste"
 
-// The pin, as an overlay's flake.nix writes it: `inputs.piste.url = "…"`
+// An input's url, as an overlay's flake.nix writes it: `inputs.piste.url = "…"`
 // (or `piste.url` inside `inputs = { … }`), or the block form
 // `piste = { …; url = "…"; }`, whose url may follow a block of its own
 // (`inputs = { … };`) but isn't read from inside one. Each starts its line,
 // so another input's `inputs.piste.follows` and a commented line never
 // match.
+func urlForms(input string) []*regexp.Regexp {
+	name := `(?m)^[ \t]*(?:inputs\.)?` + regexp.QuoteMeta(input)
+	return []*regexp.Regexp{
+		regexp.MustCompile(name + `\.url[ \t]*=[ \t]*"([^"]*)"`),
+		regexp.MustCompile(name + `[ \t]*=[ \t]*\{(?:(?:[^{}]|\{[^{}]*\})*?[\s;])?url[ \t]*=[ \t]*"([^"]*)"`),
+	}
+}
+
 var (
-	attrPin  = regexp.MustCompile(`(?m)^[ \t]*(?:inputs\.)?` + Input + `\.url[ \t]*=[ \t]*"([^"]*)"`)
-	blockPin = regexp.MustCompile(`(?m)^[ \t]*(?:inputs\.)?` + Input + `[ \t]*=[ \t]*\{(?:(?:[^{}]|\{[^{}]*\})*?[\s;])?url[ \t]*=[ \t]*"([^"]*)"`)
-	// pinBlock opens the block form, whatever it holds.
+	pinForms = urlForms(Input)
+	// pinBlock opens the engine input's block form, whatever it holds.
 	pinBlock = regexp.MustCompile(`(?m)^[ \t]*(?:inputs\.)?` + Input + `[ \t]*=[ \t]*\{`)
 )
 
-// The two release forms piste init writes (overlay.EngineRef):
-// github:<owner>/<repo>/<tag> and git+<url>?ref=refs/tags/<tag>.
-var (
-	githubTag = regexp.MustCompile(`^(github:[^/?]+/[^/?]+/)(v\d+\.\d+\.\d+)$`)
-	gitTag    = regexp.MustCompile(`^(git\+[^?]+\?(?:[^#]*&)?ref=refs/tags/)(v\d+\.\d+\.\d+)((?:&[^#]*)?)$`)
-)
+// The two forms a url names a tag in, the ones piste init writes
+// (overlay.EngineRef): github:<owner>/<repo>/<tag> and
+// git+<url>?ref=refs/tags/<tag>.
+var tagForms = []*regexp.Regexp{
+	regexp.MustCompile(`^(github:[^/?]+/[^/?]+/)([^?#]+)()$`),
+	regexp.MustCompile(`^(git\+[^?]+\?(?:[^#]*&)?ref=refs/tags/)([^&#]+)((?:&[^#]*)?)$`),
+}
 
-// pinAt is the pin's URL and where it sits in flakeNix ([start, end)).
-func pinAt(flakeNix string) (url string, start, end int, ok bool) {
-	for _, re := range []*regexp.Regexp{attrPin, blockPin} {
+// splitURL is the tag (or, in a github: url, any ref) url names, and what is
+// around it.
+func splitURL(url string) (before, ref, after string, ok bool) {
+	for _, re := range tagForms {
+		if m := re.FindStringSubmatch(url); m != nil {
+			return m[1], m[2], m[3], true
+		}
+	}
+	return "", "", "", false
+}
+
+// urlAt is an input's URL and where it sits in flakeNix ([start, end)).
+func urlAt(flakeNix string, forms []*regexp.Regexp) (url string, start, end int, ok bool) {
+	for _, re := range forms {
 		if m := re.FindStringSubmatchIndex(flakeNix); m != nil {
 			return flakeNix[m[2]:m[3]], m[2], m[3], true
 		}
@@ -41,7 +60,7 @@ func pinAt(flakeNix string) (url string, start, end int, ok bool) {
 
 // ReadPin is the URL of the engine input in an overlay's flake.nix.
 func ReadPin(flakeNix string) (string, bool) {
-	url, _, _, ok := pinAt(flakeNix)
+	url, _, _, ok := urlAt(flakeNix, pinForms)
 	return url, ok
 }
 
@@ -56,29 +75,34 @@ func Unreadable(flakeNix string) bool {
 // PinTag is the release a pin URL names, "" when it names none (a rev, a
 // branch, the default branch, a pre-release).
 func PinTag(url string) string {
-	if m := githubTag.FindStringSubmatch(url); m != nil {
-		return m[2]
+	_, tag, _, _ := splitURL(url)
+	if _, ok := ParseVersion(tag); !ok {
+		return ""
 	}
-	if m := gitTag.FindStringSubmatch(url); m != nil {
-		return m[2]
-	}
-	return ""
+	return tag
 }
 
 // MovePin rewrites the pin's release to tag, leaving the rest of flakeNix as
 // it is; false (and flakeNix unchanged) when the pin isn't a release.
 func MovePin(flakeNix, tag string) (string, bool) {
-	url, start, end, ok := pinAt(flakeNix)
-	if !ok || PinTag(url) == "" {
+	if url, ok := ReadPin(flakeNix); !ok || PinTag(url) == "" {
 		return flakeNix, false
 	}
-	moved := url
-	if m := githubTag.FindStringSubmatch(url); m != nil {
-		moved = m[1] + tag
-	} else if m := gitTag.FindStringSubmatch(url); m != nil {
-		moved = m[1] + tag + m[3]
+	return moveURL(flakeNix, pinForms, tag)
+}
+
+// moveURL rewrites the tag in an input's URL, and nothing else; false (and
+// flakeNix unchanged) when its URL names none.
+func moveURL(flakeNix string, forms []*regexp.Regexp, tag string) (string, bool) {
+	url, start, end, ok := urlAt(flakeNix, forms)
+	if !ok {
+		return flakeNix, false
 	}
-	return flakeNix[:start] + moved + flakeNix[end:], true
+	before, _, after, ok := splitURL(url)
+	if !ok {
+		return flakeNix, false
+	}
+	return flakeNix[:start] + before + tag + after + flakeNix[end:], true
 }
 
 // HeadRelease is the release tag at repo's HEAD, "" for none. A release

@@ -284,6 +284,81 @@ scope = "user"
 - A zone whose `agents.toml` has `[policy] unlisted = "deny"` refuses
   third-party sources it doesn't list.
 
+### Updating the pins
+
+Run `piste agents update` inside the overlay:
+
+- **With nothing else**, it only fills in what `agents.lock` lacks.
+- **`--all`** moves every text skill. A skill whose `ref` is a version tag
+  goes to the newest tag with the same prefix: `v1.3.2` to `v2.0.0`,
+  `skill-v4.8.0` to `skill-v4.9.0`. Majors are included, pre-releases are
+  skipped. Calendar tags (a major that looks like a year, `v2026.9.24`) and
+  semver tags don't move to each other. A skill with no `ref`, or with a branch, goes to its newest commit.
+  One whose `ref` is a full commit stays.
+- **What runs code waits for you.** Hooks, MCP servers, tools, Codex plugins,
+  and Claude plugins together with their marketplace are not moved by `--all`:
+  it lists the newer version of each, a link to what changed, and the command
+  that moves it.
+- **A Codex plugin** is listed only for a newer stable version than the locked
+  one, not an older one or a pre-release. A version that isn't `X.Y` or `X.Y.Z`
+  can't be compared, so it is named under `not checked`. Its link is the npm
+  page, or GitHub's page for the version tags of the repo it or its marketplace
+  comes from; without one, the list says `no link to what changed`.
+- **`piste agents update <name>`** moves the items with that name. A
+  marketplace's name, or any of its plugins', moves them all. For an npm or
+  PyPI package (an MCP server run by `npx` or `uvx`, a tool, a hook's
+  installer) it takes the registry's newest stable version.
+
+A new `ref` or version is written in your `agents.toml` as well as the lock;
+nothing else in the file changes. Some pins stay, and the summary says why: the
+path no longer exists at the new tag, or the engine's catalog
+(`agents.base.toml`) sets the pin, which then moves with a piste release.
+
+To keep an item where it is, give it a `hold` with the reason:
+
+```toml
+[[skill]]
+name   = "example"
+source = "github:example/skills"
+path   = "skills/example"
+ref    = "v1.4.0"
+hold   = "matched to the server we run"
+```
+
+No update moves it, by name or with `--all`; each one lists it with the
+reason. A hold on a plugin holds its marketplace and that marketplace's other
+plugins, too. `hold` goes in `agents.toml` only, never in the lock.
+
+`--from-installed` pins plugins and marketplaces to what this machine has. It
+moves them with `--all`, too, since they already run here: Codex plugins to the
+installed version, whatever it is.
+
+A skill on a branch, or with no `ref`, also stays when its path is gone at the
+newest commit. So does a marketplace you move by name, with its plugins, when
+its `marketplace.json` is gone there.
+
+### In `piste pkgs update`
+
+For an overlay with an `agents/agents.lock`, `piste pkgs update` runs
+`piste agents update --all` on it after the inputs and before the build, so the
+switch installs what moved. It uses the checkout's `agents.base.toml`, and lists
+what moved, what needs your OK (with the command), and what is held or kept.
+When a build, a switch or an upgrade follows, what needs your OK is listed
+again at the end of the run. `--only agents` does that alone. Your `agents.toml` and `agents.lock` are left for you to
+commit.
+
+`--dry-run` and `piste pkgs` say what would move and write nothing. They only
+look up refs and commits: no skill is prefetched, so its new `narHash` isn't
+shown, and no plugin is installed to read its version.
+
+A skill whose repo can't be read, or whose files Nix can't fetch, is left as
+locked and named with the reason, the rest still move, and the command exits 1.
+If its lock entry isn't for what `agents.toml` says (you changed its path, say),
+lacks its `commit` or `narHash`, or isn't there, it is listed under `can't lock`:
+neither file changes for it, and a build may refuse the old entry until an update
+succeeds or you undo your edit. An entry that only lacks something is listed as
+incomplete, and the next update that can fetch the skill fills it in.
+
 ### What the policy checks, and what it doesn't
 
 With `[policy] unlisted = "deny"`, the build fails when a zone declares a

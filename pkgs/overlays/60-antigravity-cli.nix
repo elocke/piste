@@ -4,11 +4,9 @@
 # `agy` via a Cloud Run manifest service; we mirror the per-platform tarballs
 # from storage.googleapis.com using the manifest's sha512 values.
 #
-# Bump procedure (no @overlay-update support — Antigravity isn't on GitHub):
-#   for p in darwin_arm64 darwin_amd64 linux_amd64 linux_arm64; do
-#     curl -s "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$p.json"
-#   done
-# Copy version, url, sha512 into platformMap below.
+# Not on GitHub: `piste update-overlays` reads its per-platform manifests and
+# rewrites version, url and sha512 in platformMap below.
+# @overlay-update manifest:antigravity-cli
 self: super:
 
 let

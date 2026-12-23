@@ -125,6 +125,73 @@ and when the engine itself provides the package. The engine provides
 `claude-code`, `codex` and `antigravity-cli`, and they move with piste releases;
 take them out of `fresh`.
 
+### An input that follows releases
+
+An input whose url names a tag stays on that tag: `nix flake update` never
+moves it to a newer one. To have it follow its source's releases, mark the line
+that holds the url in your overlay's `flake.nix`:
+
+```nix
+inputs.example.url = "github:example/example/v1.2.0"; # piste: follow-releases
+```
+
+`piste pkgs update` then lists the source's tags (`git ls-remote`), moves the
+url to the newest one, locks that input, and says so. Commit `flake.nix` with
+your `flake.lock`. `piste pkgs` lists the marked inputs that are behind, and
+`piste pkgs update --dry-run` says what would move; neither changes anything.
+
+- The newest tag is the highest version with the same prefix as the one you are
+  on: `v1.2.0` moves to `v2.0.0`, and `tool-v1.2` only to another `tool-v…`.
+  Pre-releases are skipped. Calendar tags (a major that looks like a year,
+  `v2026.9.24`) and semver tags don't move to each other.
+- The url is `github:<owner>/<repo>/<tag>` or
+  `git+<url>?ref=refs/tags/<tag>`, written as `inputs.example.url = "…"`,
+  `example.url = "…"` inside `inputs`, or `url = "…"` in the input's own block.
+  The marker goes at the end of that same line.
+- Tags are listed without asking for a password. For a private repository, use
+  a `git+ssh://` url with a key your SSH agent holds.
+- A marked input that can't move (its source doesn't answer, nix can't lock
+  the new tag, or its url names a branch or a commit) is named and stays where
+  it is. The rest of the update goes on, and the command exits with an error.
+- Don't mark the `piste` input: its pin already moves with the checkout.
+
+A new major release can need a change in your overlay, so leave an input
+unmarked if you want to choose when it moves.
+
+### A hash piste re-derives
+
+Some derivations pin what they download by a hash, such as the npm packages of
+a tool built from source. When an input moves, the download changes, the hash
+no longer matches and the build stops. Mark the line that holds the hash, in any
+`.nix` file of your overlay, with the derivation it belongs to:
+
+```nix
+npmDepsHash = "sha256-…"; # piste: hash-for example-npm-deps
+```
+
+When `piste pkgs update`'s build fails with a hash mismatch for that
+derivation, it writes the hash nix got into the line, says so, and builds
+again: once for each marked hash that is stale, as nix can stop at the first.
+Any other failure is reported as usual; if an input or an agent pin moved
+in the same run, they are
+[rolled back](make-it-yours.md#when-the-build-fails-after-a-move), the new hash
+with them unless the build without them needs it too. Commit the changed file with your `flake.lock`.
+
+- The name is the one in nix's error, without the store hash and `.drv`:
+  `…-example-1.2.3-npm-deps.drv` is `example-1.2.3-npm-deps`. Leave the version
+  out (`example-npm-deps`), and the marker still matches after the next bump.
+- The line holds one quoted hash, or `""` to have it filled in. A line with
+  `lib.fakeHash` or two hashes is named and left alone.
+- With several lines marked for one name (a hash for each system), the one
+  holding the hash the build expected is rewritten.
+- A mismatch that no line names is left as it is, and `--dry-run` builds and
+  rewrites nothing.
+- With a marked line, the build's output goes through piste so it can read the
+  error, so nix may draw its progress more plainly.
+
+The new hash is whatever the download gave, so mark only hashes you would
+update from the error message yourself.
+
 ### pnpm globals
 
 Tools you install with `pnpm add -g`, the way node tools usually are, can be
@@ -140,6 +207,28 @@ entry is installed, then left alone. Taking a name out of the list doesn't
 uninstall it: `pnpm rm -g <name>` does. A list you pass to
 `lib.mkPnpmInstallHook` keeps installing what is missing, but `piste pkgs
 update` doesn't upgrade it; move it to `piste.packages.pnpm` to have that.
+
+### Your own update steps
+
+For what neither Nix, pnpm nor Homebrew updates, such as a tool's plugins,
+declare a step in `home.nix`:
+
+```nix
+piste.updateSteps = [
+  {
+    name = "refresh-plugins";
+    run = "example-tool plugins update --yes";
+    check = "example-tool plugins outdated";
+  }
+];
+```
+
+`piste pkgs update` runs each `run`, in order, after the switch and the other
+upgrades. One that fails is named, the rest still run, and the command exits
+with an error; `piste pkgs update --only steps` runs them again. `check` is
+optional and must change nothing: `piste pkgs` and `piste pkgs update
+--dry-run` print what it says. Both are bash, stopped at the first line that
+fails, and are readable by every user of the machine: put no secret in them.
 
 ## Switching defaults off
 

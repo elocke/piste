@@ -1,6 +1,7 @@
 package scripttest
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,9 +39,9 @@ var TestNow = time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
 
 // PinMachine fixes what piste would read from the machine (hostname, CPU
 // arch, the profiles a switch moves, its cgroup, the NixOS and container
-// markers, its /etc/nixos, today's date, the clock), so goldens hold the
-// same text on every machine, day and sandbox, and no script reads the real
-// profiles or starts a real unit. Call it in a test binary's "piste" entry,
+// markers, its /etc/nixos, today's date, the clock, the package registries),
+// so goldens hold the same text on every machine, day and sandbox, and no
+// script reads the real profiles or starts a real unit. Call it in a test binary's "piste" entry,
 // before cli.Main. The OS is not pinned: Linux and darwin behave
 // differently, which <name>@darwin goldens record.
 //
@@ -71,6 +72,7 @@ func PinMachine() {
 	platform.ContainerMarker = filepath.Join(root, "container")
 	platform.MachineEtc = filepath.Join(root, "etc-nixos")
 	platform.DiskByUUID = filepath.Join(dev, "disk", "by-uuid")
+	userscope.FetchURL = fetchFixture
 	userscope.Today = func() string { return TestToday }
 	flake.Now = func() time.Time { return TestNow }
 }
@@ -82,4 +84,24 @@ func PinEnv(e *testscript.Env) {
 	e.Setenv("TZ", "UTC")
 	e.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	e.Setenv("LC_ALL", "C")
+}
+
+// fetchFixture stands in for npm, PyPI and any other URL piste GETs, so no
+// script reaches the network: a file under $WORK/registry (npm/…, pypi/…), the
+// index.json of a directory there, or a 404.
+func fetchFixture(url string) ([]byte, error) {
+	for name, base := range userscope.RegistryBase {
+		rest, ok := strings.CutPrefix(url, base+"/")
+		if !ok || os.Getenv("WORK") == "" {
+			continue
+		}
+		p := filepath.Join(os.Getenv("WORK"), "registry", name, filepath.FromSlash(rest))
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			p = filepath.Join(p, "index.json")
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			return b, nil
+		}
+	}
+	return nil, errors.New("HTTP Error 404: Not Found")
 }

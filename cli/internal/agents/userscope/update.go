@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -69,7 +68,7 @@ func PrefetchSkill(url, commit, path, nix string) (string, error) {
 	qu, _ := json.Marshal(url)
 	qc, _ := json.Marshal(commit)
 	expr := fmt.Sprintf(`let pkgs = import (builtins.getFlake "nixpkgs") { }; in pkgs.fetchgit { url = %s; rev = %s; hash = pkgs.lib.fakeHash; %s }`, qu, qc, sparse)
-	_, errs, _, _ := run([]string{nix, "build", "--no-link", "--impure", "--expr", expr}, 1800*time.Second, nil, false)
+	_, errs, _, err := run([]string{nix, "build", "--no-link", "--impure", "--expr", expr}, 1800*time.Second, nil, false)
 	for _, line := range strings.Split(errs, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "got:") {
@@ -77,6 +76,9 @@ func PrefetchSkill(url, commit, path, nix string) (string, error) {
 		}
 	}
 	tail := errs
+	if err != nil { // nix didn't run, or timed out
+		tail += err.Error()
+	}
 	if r := []rune(tail); len(r) > 600 {
 		tail = string(r[len(r)-600:])
 	}
@@ -100,39 +102,40 @@ var FetchURL = func(url string) ([]byte, error) {
 // RegistryBase is overridable for tests.
 var RegistryBase = map[string]string{"npm": "https://registry.npmjs.org", "pypi": "https://pypi.org/pypi"}
 
+// registryJSON GETs a registry document.
+func registryJSON(url string) (*Obj, error) {
+	b, err := FetchURL(url)
+	if err != nil {
+		return nil, err
+	}
+	v, err := ParseOrdered(b)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := v.(*Obj)
+	if !ok {
+		return nil, fmt.Errorf("%s: not a JSON object", url)
+	}
+	return o, nil
+}
+
 // RegistryIntegrity: npm dist.integrity, or sha256 of the PyPI sdist.
 func RegistryIntegrity(source, version string) (string, error) {
 	kind, name, _ := strings.Cut(source, ":")
-	get := func(url string) (any, error) {
-		c := &http.Client{Timeout: 30 * time.Second}
-		resp, err := c.Get(url)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("HTTP Error %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
-		}
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		return ParseOrdered(b)
-	}
 	switch kind {
 	case "npm":
-		v, err := get(fmt.Sprintf("%s/%s/%s", RegistryBase["npm"], name, version))
+		v, err := registryJSON(fmt.Sprintf("%s/%s/%s", RegistryBase["npm"], name, version))
 		if err != nil {
 			return "", err
 		}
-		d, _ := v.(*Obj).Get("dist").(*Obj)
+		d, _ := v.Get("dist").(*Obj)
 		return str(d.Get("integrity")), nil
 	case "pypi":
-		v, err := get(fmt.Sprintf("%s/%s/%s/json", RegistryBase["pypi"], name, version))
+		v, err := registryJSON(fmt.Sprintf("%s/%s/%s/json", RegistryBase["pypi"], name, version))
 		if err != nil {
 			return "", err
 		}
-		files := asAny(v.(*Obj).Get("urls"))
+		files := asAny(v.Get("urls"))
 		var pick *Obj
 		for _, f := range files {
 			if fo, _ := f.(*Obj); str(fo.Get("packagetype")) == "sdist" {
@@ -230,6 +233,16 @@ func SandboxPlugins(z *Zone, markets map[string]string, claude string) (map[stri
 	return out, nil
 }
 
+// previewPlugins stands in for SandboxPlugins in a preview: a plugin's version
+// is in its marketplace's checkout, so it is only said to change.
+func previewPlugins(pids []string, old map[string]Item) map[string]Item {
+	got := map[string]Item{}
+	for _, pid := range pids {
+		got[pid] = Item{"version": "read when it moves", "gitCommitSha": old[pid]["gitCommitSha"]}
+	}
+	return got
+}
+
 func cloneItem(e Item) Item {
 	c := Item{}
 	for k, v := range e {
@@ -250,73 +263,120 @@ func jsonToTOML(v any) any {
 	return v
 }
 
-// Update resolves the zone's pins and returns the new lock. names nil = every item
-// moves (--all); otherwise only those (others keep their entries).
-func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs Observer, out io.Writer, nix, claude string) (ByKind, error) {
+// pathOr is a skill's path, the repo's root when it names none.
+func pathOr(x Item) any {
+	if v, ok := x["path"]; ok {
+		return v
+	}
+	return "."
+}
+
+// sameSkill: a lock entry still matches its declaration.
+func sameSkill(e, it Item) bool {
+	return eqv(e["source"], it["source"]) && eqv(e["ref"], it["ref"]) && eqv(pathOr(e), pathOr(it))
+}
+
+// Update resolves the zone's pins: the new lock, what it left alone and why,
+// and the new text of each agents.toml whose refs or versions moved (nothing
+// is written). names nil = everything (--all), which moves text skills and
+// lists the rest; otherwise those items move and the others keep their
+// entries (an empty names only fills in what is missing). It updates z's
+// declarations to match. See mover for what moves. A preview leaves out of the
+// lock what is slow to resolve (UpdateOptions.Preview).
+func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled, skipUnreachable, preview bool, obs Observer, out io.Writer, nix, claude string) (ByKind, *Report, map[string]string, error) {
+	mv := newMover(z, old, names, fromInstalled)
+	mv.skipUnreachable, mv.preview = skipUnreachable, preview
+	defer mv.close()
+	if err := mv.decide(obs); err != nil {
+		return nil, nil, nil, err
+	}
+	nw, err := mv.lock(obs, out, nix, claude)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return nw, mv.report, mv.manifests, nil
+}
+
+// lock resolves every declaration: a locked item that isn't moving and still
+// matches its declaration keeps its entry.
+func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, error) {
+	z, old, fromInstalled := mv.z, mv.old, mv.fromInstalled
 	nw := emptyByKind()
-	moving := func(k string) bool { return names == nil || names[k] }
 	keep := func(kind, key string, valid func(Item) bool) bool {
 		e, ok := old[kind][key]
-		if ok && !moving(key) && valid(e) {
+		if ok && !mv.moving(kind, key) && valid(e) {
 			nw[kind][key] = e
 			return true
 		}
 		return false
 	}
-	pathOr := func(x Item) any {
-		if v, ok := x["path"]; ok {
-			return v
-		}
-		return "."
-	}
 	for _, name := range sortedKeys(z.Decls["skill"]) {
 		it := z.Decls["skill"][name]
-		same := func(e Item) bool {
-			return eqv(e["source"], it["source"]) && eqv(e["ref"], it["ref"]) && eqv(pathOr(e), pathOr(it))
+		prev := old["skill"][name]
+		lacks := SkillLacks(prev)
+		if keep("skill", name, func(e Item) bool { return sameSkill(e, it) && lacks == "" }) {
+			continue
 		}
-		if keep("skill", name, same) {
+		// Given up on: its entry stays as it is, whatever it is.
+		asItWas := func() {
+			if prev != nil {
+				nw["skill"][name] = prev
+			}
+		}
+		if mv.gaveUp(name) {
+			asItWas()
 			continue
 		}
 		url, err := githubURL(gs(it, "source"))
 		if err != nil {
 			return nil, err
 		}
-		commit, err := LsRemote(url, gs(it, "ref"))
-		if err != nil {
-			return nil, err
+		// A held skill stays at its commit, and so does one that isn't moving
+		// and only has its entry completed.
+		commit := lockedCommit(prev)
+		stays := mv.held("skill", name) != "" && eqv(prev["source"], it["source"]) && eqv(prev["ref"], it["ref"]) ||
+			!mv.moving("skill", name) && sameSkill(prev, it)
+		if commit == "" || !stays {
+			if commit, err = mv.newestSkill(name, url, prev); err != nil {
+				if err = mv.leave(name, err); err != nil {
+					return nil, err
+				}
+				asItWas()
+				continue
+			}
 		}
-		prev := old["skill"][name]
-		if gs(prev, "commit") == commit && same(prev) && truthyT(prev["narHash"]) {
+		if gs(prev, "commit") == commit && sameSkill(prev, it) && lacks == "" {
 			nw["skill"][name] = prev
 			continue
 		}
-		refS := "HEAD"
-		if truthyT(it["ref"]) {
-			refS = gs(it, "ref")
+		// A preview shows no hash: the old one stands, so it isn't a change.
+		narHash := prev["narHash"]
+		if !mv.preview {
+			refS := "HEAD"
+			if truthyT(it["ref"]) {
+				refS = gs(it, "ref")
+			}
+			fmt.Fprintf(out, "skill %s: %s %s -> %s; prefetching\n", name, url, refS, c12(commit))
+			if narHash, err = PrefetchSkill(url, commit, tstr(pathOr(it)), nix); err != nil {
+				if err = mv.leave(name, err); err != nil {
+					return nil, err
+				}
+				asItWas()
+				continue
+			}
 		}
-		fmt.Fprintf(out, "skill %s: %s %s -> %s; prefetching\n", name, url, refS, c12(commit))
-		p := tstr(pathOr(it))
-		nh, err := PrefetchSkill(url, commit, p, nix)
-		if err != nil {
-			return nil, err
+		if prev != nil && lacks != "" {
+			mv.report.Incomplete = append(mv.report.Incomplete, Pin{Kind: "skill", Name: name, From: pinText(it, prev), Reason: lacks})
 		}
-		e := Item{"name": name, "source": it["source"], "path": pathOr(it), "commit": commit, "narHash": nh, "fetched": Today()}
+		e := Item{"name": name, "source": it["source"], "path": pathOr(it), "commit": commit, "narHash": narHash, "fetched": Today()}
 		if v, ok := it["ref"]; ok {
 			e["ref"] = v
 		}
 		nw["skill"][name] = e
 	}
-	installedM := map[string]Item{}
-	if fromInstalled {
-		m, err := obs.ClaudeMarketplaces()
-		if err != nil {
-			return nil, err
-		}
-		installedM = m
-	}
 	for _, name := range sortedKeys(z.Decls["claude.marketplace"]) {
 		it := z.Decls["claude.marketplace"][name]
-		if keep("claude.marketplace", name, func(e Item) bool { return eqv(e["source"], it["source"]) }) {
+		if keep("claude.marketplace", name, func(e Item) bool { return sameMarket(e, it) }) {
 			continue
 		}
 		if strings.HasPrefix(gs(it, "source"), "url:") {
@@ -326,7 +386,7 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 			if err != nil {
 				return nil, err
 			}
-			commit, err := LsRemote(git, ref)
+			commit, err := mv.resolve(git, ref)
 			if err != nil {
 				return nil, err
 			}
@@ -348,19 +408,19 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 			continue
 		}
 		var commit string
-		if im, ok := installedM[name]; fromInstalled && ok && truthyAny(im["commit"]) {
+		if im, ok := mv.installed[name]; fromInstalled && ok && truthyAny(im["commit"]) {
 			commit = gs(im, "commit")
 		} else {
 			u, err := githubURL(gs(it, "source"))
 			if err != nil {
 				return nil, err
 			}
-			if commit, err = LsRemote(u, gs(it, "ref")); err != nil {
+			if commit, err = mv.resolve(u, gs(it, "ref")); err != nil {
 				return nil, err
 			}
 		}
 		prev := old["claude.marketplace"][name]
-		if gs(prev, "commit") == commit {
+		if gs(prev, "commit") == commit && sameMarket(prev, it) {
 			nw["claude.marketplace"][name] = prev
 		} else {
 			e := Item{"name": name, "source": it["source"], "commit": commit, "fetched": Today()}
@@ -374,7 +434,9 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	for _, pid := range z.Order["claude.plugin"] { // declaration order, like the dict
 		_, m, _ := strings.Cut(pid, "@")
 		_, locked := old["claude.plugin"][pid]
-		if moving(pid) || moving(m) || !locked {
+		was := gs(old["claude.marketplace"][m], "commit")
+		repinned := was != "" && gs(nw["claude.marketplace"][m], "commit") != was
+		if mv.moving("claude.plugin", pid) || repinned || !locked {
 			movingPlugins = append(movingPlugins, pid)
 		} else {
 			nw["claude.plugin"][pid] = old["claude.plugin"][pid]
@@ -385,6 +447,8 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 		var err error
 		if fromInstalled {
 			got, err = obs.ClaudePlugins()
+		} else if mv.preview {
+			got = previewPlugins(movingPlugins, old["claude.plugin"])
 		} else {
 			markets := map[string]string{}
 			for m := range nw["claude.marketplace"] {
@@ -421,7 +485,7 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	var seen map[string]*Obj
 	need := false
 	for pid := range z.Decls["codex.plugin"] {
-		if _, locked := old["codex.plugin"][pid]; moving(pid) || !locked {
+		if _, locked := old["codex.plugin"][pid]; !locked || mv.moving("codex.plugin", pid) || (mv.all() && mv.held("codex.plugin", pid) == "") {
 			need = true
 		}
 	}
@@ -441,9 +505,14 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	}
 	for _, pid := range sortedKeys(z.Decls["codex.plugin"]) {
 		if keep("codex.plugin", pid, func(Item) bool { return true }) {
+			if p, ok := seen[pid]; ok && mv.all() && mv.held("codex.plugin", pid) == "" {
+				mv.offerCodex(pid, gs(old["codex.plugin"][pid], "version"), p)
+			}
 			continue
 		}
-		if prev, ok := old["codex.plugin"][pid]; seen == nil && ok {
+		// Without Codex's list, or (from installed, everything) a plugin that
+		// isn't installed here, the locked entry stays.
+		if prev, ok := old["codex.plugin"][pid]; ok && (seen == nil || (seen[pid] == nil && fromInstalled && mv.all())) {
 			nw["codex.plugin"][pid] = prev
 			continue
 		}
@@ -525,21 +594,27 @@ func Update(z *Zone, old ByKind, names map[string]bool, fromInstalled bool, obs 
 	return nw, nil
 }
 
-func itemsEqual(a, b Item) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if w, ok := b[k]; !ok || !eqv(v, w) {
-			return false
-		}
-	}
-	return true
+// Change is a lock entry an update added (+), removed (-) or changed (~).
+type Change struct {
+	Op, Kind, Name string
+	Diff           []string // "field: old -> new"
+	Link           string   // what changed upstream
 }
 
-// LockChanges is one line per lock entry added, removed or changed.
-func LockChanges(old, nw ByKind) []string {
-	var lines []string
+func (c Change) String() string {
+	s := c.Op + " " + c.Kind + " " + c.Name
+	if c.Op == "~" {
+		s += ": " + strings.Join(c.Diff, "; ")
+	}
+	if c.Link != "" {
+		s += " (" + c.Link + ")"
+	}
+	return s
+}
+
+// LockChanges is the lock entries that differ between old and nw.
+func LockChanges(old, nw ByKind) []Change {
+	var changes []Change
 	for _, ks := range tpKinds {
 		keys := map[string]bool{}
 		for k := range old[ks.name] {
@@ -548,44 +623,28 @@ func LockChanges(old, nw ByKind) []string {
 		for k := range nw[ks.name] {
 			keys[k] = true
 		}
-		ks2 := sortedKeys(keys)
-		for _, k := range ks2 {
+		for _, k := range sortedKeys(keys) {
 			a, aok := old[ks.name][k]
 			b, bok := nw[ks.name][k]
-			if aok && bok && itemsEqual(a, b) {
-				continue
-			}
+			c := Change{Op: "~", Kind: ks.name, Name: k}
 			switch {
 			case !aok:
-				lines = append(lines, fmt.Sprintf("+ %s %s", ks.name, k))
+				c.Op = "+"
 			case !bok:
-				lines = append(lines, fmt.Sprintf("- %s %s", ks.name, k))
+				c.Op = "-"
 			default:
-				var diff []string
 				for _, f := range lockFields[ks.name] {
 					if f != "fetched" && !eqv(a[f], b[f]) {
-						diff = append(diff, fmt.Sprintf("%s: %s -> %s", f, pstr(a[f]), pstr(b[f])))
+						c.Diff = append(c.Diff, fmt.Sprintf("%s: %s -> %s", f, pstr(a[f]), pstr(b[f])))
 					}
 				}
-				if len(diff) == 0 {
+				if len(c.Diff) == 0 {
 					continue
 				}
-				link := ""
-				src := gs(b, "source")
-				repo := ""
-				if strings.HasPrefix(src, "github:") {
-					repo = src[7:]
-				} else if git, _, _, err := rawGitHubSource(src); err == nil {
-					repo = strings.TrimSuffix(strings.TrimPrefix(git, "https://github.com/"), ".git")
-				}
-				if truthyT(a["commit"]) && truthyT(b["commit"]) && repo != "" {
-					link = fmt.Sprintf(" (https://github.com/%s/compare/%s...%s)", repo, c12(gs(a, "commit")), c12(gs(b, "commit")))
-				}
-				lines = append(lines, fmt.Sprintf("~ %s %s: %s%s", ks.name, k, strings.Join(diff, "; "), link))
+				c.Link = compareLink(gs(b, "source"), gs(a, "commit"), gs(b, "commit"))
 			}
+			changes = append(changes, c)
 		}
 	}
-	return lines
+	return changes
 }
-
-var _ = sort.Strings

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -335,9 +337,11 @@ func TestPkgsUpdateSteps(t *testing.T) {
 		want   updateSteps
 		err    string
 	}{
-		{"all, Linux", nil, false, updateSteps{nix: true, pnpm: true}, ""},
-		{"all, Mac", nil, true, updateSteps{nix: true, pnpm: true, brew: true}, ""},
+		{"all, Linux", nil, false, updateSteps{nix: true, agents: true, pnpm: true, steps: true}, ""},
+		{"all, Mac", nil, true, updateSteps{nix: true, agents: true, pnpm: true, brew: true, steps: true}, ""},
+		{"agents", []string{"agents"}, false, updateSteps{agents: true}, ""},
 		{"pnpm", []string{"pnpm"}, false, updateSteps{pnpm: true}, ""},
+		{"steps", []string{"steps"}, false, updateSteps{steps: true}, ""},
 		{"nix and brew", []string{"nix", "brew"}, true, updateSteps{nix: true, brew: true}, ""},
 		{"brew off a Mac", []string{"brew"}, false, updateSteps{}, "brew: Homebrew is managed on a Mac only"},
 		{"unknown", []string{"npm"}, true, updateSteps{}, `--only "npm"`},
@@ -429,5 +433,241 @@ func TestAskSwitchNow(t *testing.T) {
 	}
 	if out.String() != "Switch now? [y/N]: \n" || errb.Len() != 0 {
 		t.Errorf("end of input: stdout %q, stderr %q", out.String(), errb.String())
+	}
+}
+
+// The runner: the picked steps in the list's order, each one's run or, in a
+// dry run, its would form. A step that failed and said so lets the rest run
+// and exits 1; a stop ends the run there, quietly; an error ends it with
+// that error.
+func TestRunPkgsSteps(t *testing.T) {
+	broke := errors.New("broke")
+	for _, c := range []struct {
+		name   string
+		dryRun bool
+		first  error
+		calls  []string
+		err    error
+		out    string
+	}{
+		{name: "all succeed", calls: []string{"one", "three"}},
+		{name: "a failed step", first: errStepFailed, calls: []string{"one", "three"}, err: ExitError{1}},
+		{name: "a stop", first: errStopUpdate, calls: []string{"one"}},
+		{name: "an error", first: broke, calls: []string{"one"}, err: broke},
+		{name: "a dry run", dryRun: true, calls: []string{"would one"}, out: "Dry run: nothing changed.\n"},
+		{name: "a failed dry run", dryRun: true, first: errStepFailed, calls: []string{"would one"}, err: ExitError{1}, out: "Dry run: nothing changed.\n"},
+	} {
+		var calls []string
+		step := func(call string, err error) func(*updateRun) error {
+			return func(*updateRun) error { calls = append(calls, call); return err }
+		}
+		yes := func(updateSteps) bool { return true }
+		steps := []pkgsStep{
+			{name: "one", picked: yes, run: step("one", c.first), would: step("would one", c.first)},
+			{name: "two", picked: func(updateSteps) bool { return false }, run: step("two", nil), would: step("would two", nil)},
+			{name: "three", picked: yes, run: step("three", nil)},
+		}
+		var out bytes.Buffer
+		r := &updateRun{a: &App{Stdout: &out, Stderr: &out}, o: pkgsUpdateOpts{dryRun: c.dryRun}}
+		if err := r.runSteps(steps, updateSteps{}); err != c.err {
+			t.Errorf("%s: err = %v, want %v", c.name, err, c.err)
+		}
+		if !reflect.DeepEqual(calls, c.calls) {
+			t.Errorf("%s: calls = %q, want %q", c.name, calls, c.calls)
+		}
+		if out.String() != c.out {
+			t.Errorf("%s: output %q, want %q", c.name, out.String(), c.out)
+		}
+	}
+}
+
+// pkgs update's steps, in order, and the --only choice each belongs to.
+func TestPkgsStepsOrder(t *testing.T) {
+	var got []string
+	for _, s := range pkgsSteps() {
+		var only []string
+		for _, c := range []struct {
+			name  string
+			picks updateSteps
+		}{{"nix", updateSteps{nix: true}}, {"agents", updateSteps{agents: true}}, {"pnpm", updateSteps{pnpm: true}}, {"brew", updateSteps{brew: true}}, {"steps", updateSteps{steps: true}}} {
+			if s.picked(c.picks) {
+				only = append(only, c.name)
+			}
+		}
+		got = append(got, s.name+":"+strings.Join(only, ","))
+	}
+	want := []string{"release:nix", "inputs:nix", "follow:nix", "agents:agents", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("steps = %q, want %q", got, want)
+	}
+}
+
+// On a Mac the after-switch steps follow the Homebrew upgrades, even one
+// that failed (the e2e script has no Homebrew: it is a Linux home).
+func TestStepsAfterBrew(t *testing.T) {
+	rec := &execx.Recorder{Replies: map[string]execx.Result{
+		"brew outdated": {Stdout: []byte(`{"formulae":[{"name":"jq","installed_versions":["1.0"],"current_version":"1.1"}],"casks":[]}`)},
+		"brew upgrade":  {ExitCode: 1},
+	}}
+	a, out := brewApp(t, rec)
+	if err := os.WriteFile(brewManifest, []byte(`{"brews":["jq"],"casks":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(os.Getenv("HOME"), ".nix-profile", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(bin, "piste-update-steps")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &updateRun{a: a}
+	if err := r.runSteps(pkgsSteps(), updateSteps{brew: true, steps: true}); err != (ExitError{1}) {
+		t.Errorf("err = %v, want exit 1", err)
+	}
+	want := [][]string{{"brew", "outdated", "--json=v2"}, {"brew", "upgrade", "--formula", "jq"}, {tool, "run"}}
+	if !reflect.DeepEqual(rec.Calls, want) {
+		t.Errorf("calls = %q, want %q\n%s", rec.Calls, want, out)
+	}
+}
+
+// A step keeps a file before it changes it. moved is the files that no
+// longer hold what they did when first kept: rewritten, created or removed.
+func TestUpdateRunMoved(t *testing.T) {
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("edited", "a")
+	write("same", "a")
+	write("removed", "")
+	r := &updateRun{}
+	r.keep(path("edited"), path("same"), path("removed"), path("created"), path("absent"))
+	if got := r.moved(); len(got) != 0 {
+		t.Errorf("before any change: moved = %q", got)
+	}
+	write("edited", "b")
+	write("same", "a")
+	write("created", "")
+	if err := os.Remove(path("removed")); err != nil {
+		t.Fatal(err)
+	}
+	// A later step keeping a file again doesn't lose what it first held.
+	r.keep(path("edited"))
+	want := []string{path("edited"), path("removed"), path("created")}
+	if got := r.moved(); !reflect.DeepEqual(got, want) {
+		t.Errorf("moved = %q, want %q", got, want)
+	}
+}
+
+// A failed build is offered to each fix in order, until that fix has nothing
+// left to change: after each change it runs again, until it succeeds or the
+// fixes run out.
+func TestBuildWithFixes(t *testing.T) {
+	broke := errors.New("broke")
+	for _, c := range []struct {
+		name  string
+		rcs   []int // each build's exit code, in order
+		fixes []int // how many times each fix has something to change
+		calls []string
+		rc    int
+		err   error
+	}{
+		{name: "no fixes", rcs: []int{1}, calls: []string{"build"}, rc: 1},
+		{name: "a build that works", rcs: []int{0}, fixes: []int{1}, calls: []string{"build"}},
+		{name: "fixed by the first", rcs: []int{1, 0}, fixes: []int{1, 1}, calls: []string{"build", "fix 0", "build"}},
+		{name: "nothing to fix", rcs: []int{1}, fixes: []int{0}, calls: []string{"build", "fix 0"}, rc: 1},
+		{name: "fixed by the second", rcs: []int{1, 0}, fixes: []int{0, 1}, calls: []string{"build", "fix 0", "fix 1", "build"}},
+		{name: "never fixed", rcs: []int{1, 2, 3}, fixes: []int{1, 1}, calls: []string{"build", "fix 0", "build", "fix 0", "fix 1", "build", "fix 1"}, rc: 3},
+		{name: "fixed one thing at a time", rcs: []int{1, 1, 0}, fixes: []int{2}, calls: []string{"build", "fix 0", "build", "fix 0", "build"}},
+	} {
+		var calls []string
+		var fixes []buildFix
+		for i, left := range c.fixes {
+			fixes = append(fixes, func(*updateRun) (bool, error) {
+				calls = append(calls, fmt.Sprintf("fix %d", i))
+				left--
+				return left >= 0, nil
+			})
+		}
+		rcs := c.rcs
+		rc, err := (&updateRun{}).buildWith(fixes, func() (int, error) {
+			calls = append(calls, "build")
+			rc := rcs[0]
+			rcs = rcs[1:]
+			return rc, nil
+		})
+		if rc != c.rc || err != nil {
+			t.Errorf("%s: buildWith = %d, %v; want %d, nil", c.name, rc, err, c.rc)
+		}
+		if !reflect.DeepEqual(calls, c.calls) {
+			t.Errorf("%s: calls = %q, want %q", c.name, calls, c.calls)
+		}
+	}
+
+	// A fix that fails ends it with that error.
+	_, err := (&updateRun{}).buildWith([]buildFix{func(*updateRun) (bool, error) { return false, broke }}, func() (int, error) { return 1, nil })
+	if err != broke {
+		t.Errorf("a failing fix: err = %v, want %v", err, broke)
+	}
+}
+
+// Rolling back restores what each file kept after the inputs step held then:
+// that step's own move stays, and a later step's is undone.
+func TestUpdateRunRollback(t *testing.T) {
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) string {
+		b, err := os.ReadFile(path(name))
+		if err != nil {
+			return "(none)"
+		}
+		return string(b)
+	}
+	write("lock", "before")
+	write("removed", "x")
+	write("same", "x")
+	r := &updateRun{}
+	r.keep(path("lock"))
+	write("lock", "inputs")
+	r.inputsDone()
+	if got := pathsOf(changedFiles(r.since)); len(got) != 0 {
+		t.Errorf("with no later move: changed = %q", got)
+	}
+
+	r.keep(path("lock"), path("removed"), path("same"), path("created"))
+	write("lock", "follow")
+	write("created", "x")
+	if err := os.Remove(path("removed")); err != nil {
+		t.Fatal(err)
+	}
+	// A second keep doesn't replace what the first found.
+	r.keep(path("lock"))
+	write("lock", "fix")
+	want := []string{path("lock"), path("removed"), path("created")}
+	if got := pathsOf(changedFiles(r.since)); !reflect.DeepEqual(got, want) {
+		t.Errorf("changed = %q, want %q", got, want)
+	}
+	if err := r.restoreSinceInputs(); err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string]string{"lock": "inputs", "removed": "x", "same": "x", "created": "(none)"} {
+		if got := read(name); got != held {
+			t.Errorf("%s = %q, want %q", name, got, held)
+		}
+	}
+	// The commit hint still sees the inputs step's move, against before the run.
+	if got, want := r.moved(), []string{path("lock")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("moved = %q, want %q", got, want)
 	}
 }

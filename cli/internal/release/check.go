@@ -1,8 +1,10 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -123,21 +125,31 @@ func Check(root, overlayDir string) string {
 		Yours:     yours,
 		CacheFile: filepath.Join(dir, "piste", "release.json"),
 		Now:       time.Now(),
-		Tags:      func() ([]string, error) { return remoteTags(root) },
+		Tags:      func() ([]string, error) { return RemoteTags(root, "origin", timeout) },
 	})
 }
 
-// remoteTags are the tags at root's origin: git ls-remote with no prompt (no
-// terminal, ssh in batch mode, no stdin), given up on after timeout.
-func remoteTags(root string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// RemoteTags are the tags at remote (a remote of the repository dir, or a
+// URL): git ls-remote, run in dir, with no prompt (no terminal, ssh in batch
+// mode, no stdin), given up on after wait. The error has git's reason.
+func RemoteTags(dir, remote string, wait time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	c := exec.CommandContext(ctx, "git", "ls-remote", "--tags", "--refs", "origin")
-	c.Dir = root
-	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+sshCommand(root)+" -o BatchMode=yes")
+	c := exec.CommandContext(ctx, "git", "ls-remote", "--tags", "--refs", "--", remote)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+sshCommand(dir)+" -o BatchMode=yes")
 	c.WaitDelay = 500 * time.Millisecond // an ssh child holding the pipe doesn't hold us
 	out, err := c.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		switch {
+		case ctx.Err() != nil:
+			return nil, fmt.Errorf("no answer in %s", wait)
+		case errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0:
+			// git's first line is the reason, the rest advice.
+			why, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+			return nil, errors.New(why)
+		}
 		return nil, err
 	}
 	var tags []string

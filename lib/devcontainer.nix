@@ -120,8 +120,9 @@ let
           inputs.sops-nix.homeManagerModules.sops
           self.homeManagerModules.container
           # As on mkFlake's hosts, so a zone's modules that set
-          # piste.packages.pnpm build the image too.
+          # piste.packages.pnpm or piste.updateSteps build the image too.
           self.homeManagerModules.pnpm
+          self.homeManagerModules.update-steps
           {
             home.username = user;
             home.homeDirectory = homeDir;

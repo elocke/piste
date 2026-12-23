@@ -1,0 +1,166 @@
+# piste pkgs update and a fixed-output hash mismatch: a hash the overlay
+# marks for that derivation ("# piste: hash-for <name>") is re-derived from
+# nix's error and the build tried once more. A fake nh fails as nix does
+# until pkgs/example.nix holds the hash it "gets"; $DRV names the derivation,
+# with NH_STUCK set it never builds, and with NH_FLAPS set it gets another
+# hash each time. NH_SECOND adds a derivation that fails once the first
+# builds, as nix stops at the first mismatch: pkgs/second.nix holds its hash.
+[!linux] skip 'a Linux home'
+env USER=jane
+env DRV=example-1.2.3-npm-deps
+exec sh mkremote.sh
+cd $WORK/home/piste/overlays/mine
+mkdir $WORK/fakebin
+cp $WORK/nh $WORK/fakebin/nh
+chmod 0755 $WORK/fakebin/nh
+env PATH=$WORK/fakebin:$PATH
+
+# --dry-run: no build, nothing rewritten.
+exec piste pkgs update --dry-run
+! stdout 'Re-derived'
+! exists $WORK/calls
+cmp pkgs/example.nix $WORK/example.nix
+
+# The marked derivation: the hash nix got goes into the marked line, the
+# build is run again, and the switch follows. What nix said is still shown.
+exec piste pkgs update --yes --only nix
+stderr 'hash mismatch in fixed-output derivation'
+stdout '^Re-derived the hash of example-1.2.3-npm-deps in overlays/mine/pkgs/example.nix:2: sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= → sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=$'
+stdout 'Building again'
+stdout 'Switch complete!'
+stdout 'Commit overlays/mine.s flake.nix, flake.lock and pkgs/example.nix once it works.'
+cmp pkgs/example.nix $WORK/example.rewritten.nix
+exec grep -c '^nh ' $WORK/calls
+stdout '^2$'
+exec sh $WORK/reset.sh
+
+# A derivation no line names: left as it is, one build, the usual failure.
+env DRV=other-1.2.3-npm-deps
+! exec piste pkgs update --yes --only nix
+stderr 'hash mismatch in fixed-output derivation'
+stderr 'Build failed \(exit code 1\)'
+! stdout 'Re-derived'
+! stdout 'Building again'
+cmp pkgs/example.nix $WORK/example.nix
+exec grep -c '^nh ' $WORK/calls
+stdout '^1$'
+! grep '^home-manager' $WORK/calls
+exec sh $WORK/reset.sh
+env DRV=example-1.2.3-npm-deps
+
+# The second build fails too: reported, not tried again.
+env NH_STUCK=1
+! exec piste pkgs update --yes --only nix
+stdout 'Re-derived'
+stderr 'Build failed \(exit code 1\)'
+stdout 'piste fix'
+exec grep -c '^nh ' $WORK/calls
+stdout '^2$'
+! grep '^home-manager' $WORK/calls
+env NH_STUCK=
+exec sh $WORK/reset.sh
+
+# Two marked hashes stale in one run: nix names one per build, and each is
+# re-derived in turn.
+env NH_SECOND=1
+exec piste pkgs update --yes --only nix
+stdout '(?s)Re-derived the hash of example-1\.2\.3-npm-deps in overlays/mine/pkgs/example\.nix:2.*Building again.*Re-derived the hash of second-2\.0\.0-vendor in overlays/mine/pkgs/second\.nix:2.*Building again.*Switch complete!'
+stdout 'Commit overlays/mine.s flake.nix, flake.lock, pkgs/example.nix and pkgs/second.nix once it works.'
+cmp pkgs/example.nix $WORK/example.rewritten.nix
+cmp pkgs/second.nix $WORK/second.rewritten.nix
+exec grep -c '^nh ' $WORK/calls
+stdout '^3$'
+env NH_SECOND=
+exec sh $WORK/reset.sh
+
+# A marked line is written once in a run: a download that changes under each
+# build doesn't keep it building.
+env NH_FLAPS=1
+! exec piste pkgs update --yes --only nix
+stdout -count=1 'Re-derived the hash'
+stderr 'Build failed \(exit code 1\)'
+cmp pkgs/example.nix $WORK/example.rewritten.nix
+exec grep -c '^nh ' $WORK/calls
+stdout '^2$'
+
+-- nh --
+#!/bin/sh
+echo "nh $*" >> "$WORK/calls"
+cd "$WORK/home/piste/overlays/mine"
+if [ -n "$NH_FLAPS" ] && grep -q sha256-BBBB pkgs/example.nix; then
+  cat >&2 <<EOF
+error: hash mismatch in fixed-output derivation '/nix/store/pw0r1v1sdrjkixfqw6srwpnsq39jrrdb-$DRV.drv':
+         specified: sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+            got:    sha256-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+EOF
+  exit 1
+fi
+if [ -n "$NH_SECOND" ] && grep -q sha256-BBBB pkgs/example.nix && grep -q sha256-CCCC pkgs/second.nix; then
+  cat >&2 <<EOF
+error: hash mismatch in fixed-output derivation '/nix/store/pw0r1v1sdrjkixfqw6srwpnsq39jrrdb-second-2.0.0-vendor.drv':
+         specified: sha256-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+            got:    sha256-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+EOF
+  exit 1
+fi
+new=sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+if [ -z "$NH_STUCK" ] && grep -q "$new" "$WORK/home/piste/overlays/mine/pkgs/example.nix"; then
+  echo "Version changes:"
+  exit 0
+fi
+old=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+cat >&2 <<EOF
+error: hash mismatch in fixed-output derivation '/nix/store/pw0r1v1sdrjkixfqw6srwpnsq39jrrdb-$DRV.drv':
+         specified: $old
+            got:    $new
+EOF
+exit 1
+-- example.nix --
+{ fetchNpmDeps }: fetchNpmDeps {
+  hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; # piste: hash-for example-npm-deps
+}
+-- example.rewritten.nix --
+{ fetchNpmDeps }: fetchNpmDeps {
+  hash = "sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="; # piste: hash-for example-npm-deps
+}
+-- second.nix --
+{ buildGoModule }: buildGoModule {
+  vendorHash = "sha256-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="; # piste: hash-for second-vendor
+}
+-- second.rewritten.nix --
+{ buildGoModule }: buildGoModule {
+  vendorHash = "sha256-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD="; # piste: hash-for second-vendor
+}
+-- reset.sh --
+git -C "$WORK/home/piste" -c advice.detachedHead=false checkout -q v0.1.0
+cp "$WORK/mine.flake.nix" "$WORK/home/piste/overlays/mine/flake.nix"
+cp "$WORK/example.nix" "$WORK/home/piste/overlays/mine/pkgs/example.nix"
+cp "$WORK/second.nix" "$WORK/home/piste/overlays/mine/pkgs/second.nix"
+rm -f "$WORK/calls"
+-- mkremote.sh --
+set -e
+c() { git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m "$1" && git tag "$1"; }
+mkdir -p src && cd src
+touch .piste
+printf '{ outputs = _: { }; }\n' > flake.nix
+printf 'overlays/\n' > .gitignore
+git init -q -b main
+c v0.1.0
+cd ..
+mkdir -p remote && git clone -q --bare src remote/piste.git
+git -c advice.detachedHead=false clone -q --branch v0.1.0 remote/piste.git home/piste
+mkdir -p home/piste/overlays/mine/pkgs
+cp "$WORK/mine.flake.nix" home/piste/overlays/mine/flake.nix
+cp "$WORK/example.nix" "$WORK/second.nix" home/piste/overlays/mine/pkgs/
+mkdir -p "$WORK/replies"
+printf '["jane@testhost"]\n' > "$WORK/replies/nix-eval"
+-- mine.flake.nix --
+{
+  inputs.piste.url = "github:example/piste/v0.1.0";
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake {
+    inherit inputs self;
+    user = "jane";
+    zone = "personal";
+    hosts = { };
+  };
+}
