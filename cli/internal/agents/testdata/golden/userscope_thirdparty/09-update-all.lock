@@ -39,8 +39,7 @@ fetched = "2026-01-01"
 [[claude.marketplace]]
 name    = "drift"
 source  = "github:o/drift"
-commit  = "dddddddddddddddddddddddddddddddddddddddd"
-fetched = "2026-01-01"
+commit  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 [[claude.marketplace]]
 name    = "good"
@@ -56,8 +55,7 @@ fetched = "2026-01-01"
 [[claude.marketplace]]
 name    = "src"
 source  = "github:o/src"
-commit  = "ffffffffffffffffffffffffffffffffffffffff"
-fetched = "2026-01-01"
+commit  = "dddddddddddddddddddddddddddddddddddddddd"
 
 [[claude.marketplace]]
 name    = "urlm"
@@ -73,21 +71,15 @@ fetched      = "2026-01-01"
 
 [[claude.plugin]]
 id           = "float@src"
-version      = "9.9.9"
-gitCommitSha = "ffffffffffffffffffffffffffffffffffffffff"
-fetched      = "2026-01-01"
+version      = "1.0"
 
 [[claude.plugin]]
 id           = "gone@urlm"
-version      = "9.9.9"
-gitCommitSha = "ffffffffffffffffffffffffffffffffffffffff"
-fetched      = "2026-01-01"
+version      = "unknown"
 
 [[claude.plugin]]
 id           = "lsp@urlm"
-version      = "9.9.9"
-gitCommitSha = "ffffffffffffffffffffffffffffffffffffffff"
-fetched      = "2026-01-01"
+version      = "unknown"
 
 [[claude.plugin]]
 id           = "missing@good"
@@ -109,20 +101,14 @@ gitCommitSha = "1111111111111111111111111111111111111111"
 [[claude.plugin]]
 id           = "old@good"
 version      = "2.0.0"
-gitCommitSha = "3333333333333333333333333333333333333333"
-fetched      = "2026-01-01"
 
 [[claude.plugin]]
 id           = "pua@urlm"
-version      = "9.9.9"
-gitCommitSha = "ffffffffffffffffffffffffffffffffffffffff"
-fetched      = "2026-01-01"
+version      = "unknown"
 
 [[claude.plugin]]
 id           = "quiet@good"
-version      = "9.9.9"
-gitCommitSha = "ffffffffffffffffffffffffffffffffffffffff"
-fetched      = "2026-01-01"
+version      = "1.0.0"
 
 [[codex.plugin]]
 id      = "canva@openai-curated"
@@ -138,9 +124,8 @@ fetched = "2026-01-01"
 
 [[codex.plugin]]
 id      = "github@openai-curated"
-version = "0.1.0"
+version = "0.0.1"
 source  = "remote"
-fetched = "2026-01-01"
 
 [[mcp]]
 name      = "playwright"

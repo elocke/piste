@@ -33,8 +33,11 @@ grep 'disable gone@urlm \(declared enabled = false\)' out/04-sync-dry.out
 grep '^claude plugin disable pua@urlm --scope user$' out/06-apply.calls
 grep '^claude plugin install gone@urlm --scope user$' out/06-apply.calls
 grep '^claude plugin disable gone@urlm --scope user$' out/06-apply.calls
-grep '^claude plugin marketplace add .*/mirrors/urlm/plugins$' out/09-update-all.calls
-grep '^git clone --quiet https://github.com/o/cfg.git ' out/09-update-all.calls
+grep '^claude plugin marketplace add .*/mirrors/urlm/plugins$' out/12-update-named.calls
+grep '^git clone --quiet https://github.com/o/cfg.git ' out/12-update-named.calls
+# --all lists what runs code and moves none of it.
+! grep '^(claude|git clone)' out/09-update-all.calls
+grep '^    \$ piste agents update --base base/agents.base.toml drift$' out/09-update-all.out
 # An unused catalog marketplace or skill: no row, no step, no lock entry.
 ! grep catalog out/01-check.out
 ! grep catalog out/04-sync-dry.out
@@ -103,7 +106,7 @@ elif tool == "pnpm":
         out([{"dependencies": state["pnpm"]}])
 elif tool == "git":
     if args[0] == "ls-remote":
-        url = args[1]
+        url = next(a for a in args[1:] if not a.startswith("-"))
         for name, sha in state["remotes"].get(url, {}).items():
             print(f"{sha}\t{name}")
     elif args[0] == "clone":
@@ -166,6 +169,7 @@ run 06-apply sync --manifest m.json --prune --apply
 run 07-repin-dry sync --manifest m.json --repin --dry-run
 run 08-update update --zone agents --base base/agents.base.toml
 run 09-update-all update --zone agents --all --base base/agents.base.toml
+run 12-update-named update --zone agents drift good new src urlm github@openai-curated --base base/agents.base.toml
 cp zone-agents.lock agents/agents.lock
 run 10-update-installed update --zone agents --all --from-installed --base base/agents.base.toml
 run 11-apply-noprune sync --manifest m.json --apply
@@ -189,6 +193,16 @@ path   = "skills/catskill"
 {"version": 2, "links": [], "instructions": [], "deferred": [],
  "hooks": {"claude": {"plugin": "piste-harness@piste-local", "marketplace_name": "piste-local", "marketplace": "WORK/h/nix-market", "version": "0.0.0-x", "hooks": {}}, "codex": {}},
  "thirdParty": [{"file": "agents.base.toml", "path": "WORK/base/agents.base.toml"}, {"file": "agents.toml", "path": "WORK/agents/agents.toml"}, {"file": "agents.lock", "path": "WORK/agents/agents.lock"}]}
+-- registry/npm/githits/latest --
+{"version": "0.7.0"}
+-- registry/npm/drifty/latest --
+{"version": "2.0.0"}
+-- registry/npm/@playwright/mcp/latest --
+{"version": "0.0.83"}
+-- registry/npm/@vectorize-io/hindsight-coding-agents/latest --
+{"version": "0.7.0"}
+-- registry/pypi/mcp-thing/json --
+{"info": {"version": "1.2"}}
 -- installed_plugins.json --
 {"version": 2, "plugins": {"ok@good": [{"scope": "user", "version": "1.0.0", "gitCommitSha": "1111111111111111111111111111111111111111"}],
  "old@good": [{"scope": "user", "version": "1.0.0", "gitCommitSha": "2222222222222222222222222222222222222222"}],
