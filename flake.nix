@@ -132,6 +132,8 @@
           secrets = ./modules/programs/secrets.nix;
           # piste.packages.pnpm and the piste-pnpm script (piste pkgs update).
           pnpm = ./modules/programs/pnpm.nix;
+          # piste.updateSteps and the piste-update-steps script (piste pkgs update).
+          update-steps = ./modules/programs/update-steps.nix;
           vscode = ./modules/programs/vscode.nix;
           # Skills + instructions from the agent zones.
           agents = ./modules/programs/agents.nix;

@@ -57,6 +57,18 @@ cmpwork stdout $GOLDEN/pkgs/no-pnpm.txt
 stdout 'pnpm globals: none declared \(piste.packages.pnpm in home.nix\)'
 ! stdout 'tsx'
 
+# After-switch steps (piste.updateSteps): what their checks say, in Yours;
+# never a step. A check that fails is named, the rest still prints, exit 0.
+mkdir $WORK/home/.nix-profile/bin
+cp $WORK/piste-update-steps $WORK/home/.nix-profile/bin/piste-update-steps
+chmod 0755 $WORK/home/.nix-profile/bin/piste-update-steps
+exec piste pkgs
+stdout '(?s)After-switch steps:\n  refresh-plugins: one behind\n.*The engine \(moves with piste releases\)'
+stdout '^After-switch steps: piste-update-steps check failed: tidy \(exit 3\)$'
+grep '^piste-update-steps check$' $WORK/calls
+! grep 'piste-update-steps run' $WORK/calls
+rm $WORK/home/.nix-profile/bin/piste-update-steps
+
 # A checkout on a branch, one commit behind origin, and an overlay pinned to
 # a branch.
 exec git -C $WORK/home/piste checkout -q -B main origin/main
@@ -85,6 +97,12 @@ stderr 'Unknown command "now"'
 -- piste-pnpm --
 #!/bin/sh
 [ "$1" = outdated ] && printf 'tsx\t4.0.0\t4.19.0\n'
+-- piste-update-steps --
+#!/bin/sh
+echo "piste-update-steps $*" >> "$WORK/calls"
+echo 'refresh-plugins: one behind'
+echo 'piste-update-steps: failed: tidy (exit 3)' >&2
+exit 1
 -- piste-pnpm-broken --
 #!/bin/sh
 echo "piste-pnpm: pnpm isn't on PATH" >&2

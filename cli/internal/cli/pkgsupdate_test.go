@@ -337,9 +337,10 @@ func TestPkgsUpdateSteps(t *testing.T) {
 		want   updateSteps
 		err    string
 	}{
-		{"all, Linux", nil, false, updateSteps{nix: true, pnpm: true}, ""},
-		{"all, Mac", nil, true, updateSteps{nix: true, pnpm: true, brew: true}, ""},
+		{"all, Linux", nil, false, updateSteps{nix: true, pnpm: true, steps: true}, ""},
+		{"all, Mac", nil, true, updateSteps{nix: true, pnpm: true, brew: true, steps: true}, ""},
 		{"pnpm", []string{"pnpm"}, false, updateSteps{pnpm: true}, ""},
+		{"steps", []string{"steps"}, false, updateSteps{steps: true}, ""},
 		{"nix and brew", []string{"nix", "brew"}, true, updateSteps{nix: true, brew: true}, ""},
 		{"brew off a Mac", []string{"brew"}, false, updateSteps{}, "brew: Homebrew is managed on a Mac only"},
 		{"unknown", []string{"npm"}, true, updateSteps{}, `--only "npm"`},
@@ -487,16 +488,45 @@ func TestPkgsStepsOrder(t *testing.T) {
 		for _, c := range []struct {
 			name  string
 			picks updateSteps
-		}{{"nix", updateSteps{nix: true}}, {"pnpm", updateSteps{pnpm: true}}, {"brew", updateSteps{brew: true}}} {
+		}{{"nix", updateSteps{nix: true}}, {"pnpm", updateSteps{pnpm: true}}, {"brew", updateSteps{brew: true}}, {"steps", updateSteps{steps: true}}} {
 			if s.picked(c.picks) {
 				only = append(only, c.name)
 			}
 		}
 		got = append(got, s.name+":"+strings.Join(only, ","))
 	}
-	want := []string{"release:nix", "inputs:nix", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew"}
+	want := []string{"release:nix", "inputs:nix", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
+	}
+}
+
+// On a Mac the after-switch steps follow the Homebrew upgrades, even one
+// that failed (the e2e script has no Homebrew: it is a Linux home).
+func TestStepsAfterBrew(t *testing.T) {
+	rec := &execx.Recorder{Replies: map[string]execx.Result{
+		"brew outdated": {Stdout: []byte(`{"formulae":[{"name":"jq","installed_versions":["1.0"],"current_version":"1.1"}],"casks":[]}`)},
+		"brew upgrade":  {ExitCode: 1},
+	}}
+	a, out := brewApp(t, rec)
+	if err := os.WriteFile(brewManifest, []byte(`{"brews":["jq"],"casks":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(os.Getenv("HOME"), ".nix-profile", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(bin, "piste-update-steps")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &updateRun{a: a}
+	if err := r.runSteps(pkgsSteps(), updateSteps{brew: true, steps: true}); err != (ExitError{1}) {
+		t.Errorf("err = %v, want exit 1", err)
+	}
+	want := [][]string{{"brew", "outdated", "--json=v2"}, {"brew", "upgrade", "--formula", "jq"}, {tool, "run"}}
+	if !reflect.DeepEqual(rec.Calls, want) {
+		t.Errorf("calls = %q, want %q\n%s", rec.Calls, want, out)
 	}
 }
 
