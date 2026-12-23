@@ -142,7 +142,8 @@ your `flake.lock`. `piste pkgs` lists the marked inputs that are behind, and
 
 - The newest tag is the highest version with the same prefix as the one you are
   on: `v1.2.0` moves to `v2.0.0`, and `tool-v1.2` only to another `tool-v…`.
-  Pre-releases are skipped.
+  Pre-releases are skipped. Calendar tags (a major that looks like a year,
+  `v2026.9.24`) and semver tags don't move to each other.
 - The url is `github:<owner>/<repo>/<tag>` or
   `git+<url>?ref=refs/tags/<tag>`, written as `inputs.example.url = "…"`,
   `example.url = "…"` inside `inputs`, or `url = "…"` in the input's own block.
