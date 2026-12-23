@@ -19,6 +19,7 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+- `piste.updateSteps`: a list of `{ name; run; check ? null; }` steps that `piste pkgs update` runs on this machine after the switch and the pnpm and Homebrew upgrades. A step that fails is named, the rest still run, and it exits 1; `--only steps` runs them again. `--dry-run` and `piste pkgs` show what their checks say. With none declared, nothing changes.
 - Claude Code 2.1.355 (claude-code-nix input updated).
 - The engine's `implementer` role gains three prompt additions and the `adversarial-reviewer` one, for Claude Opus 5.6 (per Anthropic's prompting guide): a short plan and progress updates, no needless check-ins (every hard rule stays), and keeping a quote or code block indented under its bullet.
 

@@ -55,9 +55,10 @@
 # What mkFlake adds to every host (its wiring), so a host's own modules
 # bring none of it:
 #   - the sops home module (sops-nix's, piste.homeManagerModules.sops: the
-#     dev and desktop roles set its options), piste.homeManagerModules.agents
-#     and piste.homeManagerModules.pnpm (piste.packages.pnpm; inert while the
-#     list is empty) in the home (on a Mac or a NixOS host, home-manager.users.<user>.imports);
+#     dev and desktop roles set its options), piste.homeManagerModules.agents,
+#     piste.homeManagerModules.pnpm (piste.packages.pnpm) and
+#     piste.homeManagerModules.update-steps (piste.updateSteps), both inert
+#     while their list is empty, in the home (on a Mac or a NixOS host, home-manager.users.<user>.imports);
 #   - the piste CLI: piste.packages.piste = the engine's piste, a mkDefault
 #     (on a Mac or a NixOS host a system option, so it lands in the system
 #     packages); null leaves it out, for an overlay that installs its own;
@@ -223,7 +224,7 @@ let
   # The wiring every host gets, after the host's own modules.
   pistePackage = system: lib.mkDefault (nf.packages.${system}.piste or null);
   homeWiring = {
-    imports = [ nf.homeManagerModules.sops nf.homeManagerModules.agents nf.homeManagerModules.pnpm ];
+    imports = [ nf.homeManagerModules.sops nf.homeManagerModules.agents nf.homeManagerModules.pnpm nf.homeManagerModules.update-steps ];
   };
   darwinWiring = system: {
     home-manager.users.${user} = homeWiring;

@@ -1915,3 +1915,123 @@ null
 
 *Declared by:*
  - [modules/programs/secrets\.nix](../modules/programs/secrets.nix)
+
+
+## piste\.updateSteps
+
+
+
+Steps ` piste pkgs update ` runs on this machine after the switch, and
+after the pnpm and Homebrew upgrades, in this order\. One that fails is
+named, the rest still run, and the command exits 1\. ` piste pkgs update --only steps ` runs them again\. A ` piste switch ` doesn’t run them\. The
+commands are in the Nix store, which every user can read: no secrets\.
+
+
+
+*Type:*
+list of (submodule)
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  {
+    check = "example-tool plugins outdated";
+    name = "refresh-plugins";
+    run = "example-tool plugins update --yes";
+  }
+]
+```
+
+*Declared by:*
+ - [modules/programs/update-steps\.nix](../modules/programs/update-steps.nix)
+
+
+## piste\.updateSteps\.\*\.check
+
+
+
+Prints what ` run ` would do, and must change nothing: ` piste pkgs `
+and ` piste pkgs update --dry-run ` run it, with no input\. With
+` null `, they say the step has no check\.
+
+
+
+*Type:*
+null or strings concatenated with “\\n”
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"example-tool plugins outdated"
+```
+
+*Declared by:*
+ - [modules/programs/update-steps\.nix](../modules/programs/update-steps.nix)
+
+
+## piste\.updateSteps\.\*\.name
+
+
+
+The step’s name, as the output shows it: letters, digits, ` . `, ` _ ` and ` - `\.
+
+
+
+*Type:*
+string matching the pattern \[A-Za-z0-9]\[A-Za-z0-9\._-]\*
+
+
+
+*Example:*
+
+```nix
+"refresh-plugins"
+```
+
+*Declared by:*
+ - [modules/programs/update-steps\.nix](../modules/programs/update-steps.nix)
+
+
+## piste\.updateSteps\.\*\.run
+
+
+
+What the step does: bash, stopped at the first line that fails\.
+It has the terminal, and the switched profile’s tools on ` PATH `\.
+
+
+
+*Type:*
+strings concatenated with “\\n”
+
+
+
+*Example:*
+
+```nix
+"example-tool plugins update --yes"
+```
+
+*Declared by:*
+ - [modules/programs/update-steps\.nix](../modules/programs/update-steps.nix)

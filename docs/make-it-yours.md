@@ -225,6 +225,9 @@ first that fails:
    ([pnpm globals](customising.md#pnpm-globals)) and the Homebrew apps on a Mac.
    If one of those fails, it names it, carries on with the other, and exits
    with an error; the switch stays.
+6. Runs the steps your overlay declares, if any
+   ([Your own update steps](customising.md#your-own-update-steps)); one that
+   fails is treated the same way.
 
 If it stops before the switch (a failed build, "no" at the question, or
 `--no-switch`), nothing on the machine has changed. Only the checkout (now on
