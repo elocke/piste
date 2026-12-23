@@ -4,9 +4,10 @@ package cli
 // overlay owns. In order: the checkout to the newest engine release and this
 // overlay's pin to it, the overlay's inputs, a build with the version diff,
 // the switch (runSwitch, every check piste switch makes), then the declared
-// pnpm globals and, on a Mac, the declared Homebrew apps.
+// pnpm globals, on a Mac the declared Homebrew apps, and the after-switch
+// steps the overlay declares (piste.updateSteps).
 //
-// The pnpm and Homebrew upgrades come after the switch, never before: the
+// The upgrades and the steps come after the switch, never before: the
 // Homebrew taps are store paths only a switch moves, and pnpm may be in the
 // new generation only. So a run that stops before the switch (a failed
 // build, a no, --no-switch) changes nothing on the machine: only the
@@ -41,14 +42,14 @@ type pkgsUpdateOpts struct {
 
 // updateSteps are the parts of the run --only picks: nix is the engine, the
 // inputs, the build and the switch.
-type updateSteps struct{ nix, pnpm, brew bool }
+type updateSteps struct{ nix, pnpm, brew, steps bool }
 
 // stepsFor is what --only picks (every step, when none is named); brew is a
 // Mac's only, and one whose config manages Homebrew (without --only, the
 // brew step skips itself when it doesn't).
 func stepsFor(only []string, darwin bool) (updateSteps, error) {
 	if len(only) == 0 {
-		return updateSteps{nix: true, pnpm: true, brew: darwin}, nil
+		return updateSteps{nix: true, pnpm: true, brew: darwin, steps: true}, nil
 	}
 	var s updateSteps
 	for _, o := range only {
@@ -65,8 +66,10 @@ func stepsFor(only []string, darwin bool) (updateSteps, error) {
 				return updateSteps{}, errors.New("brew: Homebrew isn't managed by this machine's config")
 			}
 			s.brew = true
+		case "steps":
+			s.steps = true
 		default:
-			return updateSteps{}, fmt.Errorf("--only %q: it takes nix, pnpm or brew", o)
+			return updateSteps{}, fmt.Errorf("--only %q: it takes nix, pnpm, brew or steps", o)
 		}
 	}
 	return s, nil
@@ -85,13 +88,14 @@ func newPkgsUpdate(a *App) *cobra.Command {
 			"     dry switch; without nh, a plain build);\n" +
 			"  4. the switch, once you say yes, with every check piste switch makes;\n" +
 			"  5. then the pnpm globals of piste.packages.pnpm and, on a Mac, the declared\n" +
-			"     Homebrew formulae and casks that brew lists as outdated.\n\n" +
+			"     Homebrew formulae and casks that brew lists as outdated;\n" +
+			"  6. last, the after-switch steps of piste.updateSteps, if it declares any.\n\n" +
 			"Nothing on this machine changes before the switch: after a failed build, a no or\n" +
 			"--no-switch, only the checkout and the overlay's flake.nix and flake.lock have\n" +
 			"moved, the overlay's for you to commit once they work. Other overlays keep their\n" +
-			"engine pins (piste update moves them). A pnpm or Homebrew upgrade that fails is\n" +
-			"named, the run goes on, and it exits 1. --only pnpm or brew upgrades against\n" +
-			"what is switched now, with no build.",
+			"engine pins (piste update moves them). A pnpm or Homebrew upgrade or a step that\n" +
+			"fails is named, the run goes on, and it exits 1. --only pnpm, brew or steps runs\n" +
+			"against what is switched now, with no build. --dry-run runs the steps' checks.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return a.pkgsUpdate(o)
@@ -100,7 +104,7 @@ func newPkgsUpdate(a *App) *cobra.Command {
 	f := c.Flags()
 	f.BoolVarP(&o.yes, "yes", "y", false, "switch without asking")
 	f.BoolVar(&o.noSwitch, "no-switch", false, "stop after the build: nothing on this machine changes")
-	f.StringSliceVar(&o.only, "only", nil, "only these steps: nix (the engine, inputs, build and switch), pnpm or brew (repeatable)")
+	f.StringSliceVar(&o.only, "only", nil, "only these steps: nix (the engine, inputs, build and switch), pnpm, brew or steps (repeatable)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the moves and the upgrades, and change nothing")
 	f.BoolVar(&o.greedy, "greedy", false, "also upgrade the casks that update themselves (brew upgrade --greedy)")
 	return c
@@ -130,6 +134,7 @@ func pkgsSteps() []pkgsStep {
 	nix := func(s updateSteps) bool { return s.nix }
 	pnpm := func(s updateSteps) bool { return s.pnpm }
 	brew := func(s updateSteps) bool { return s.brew }
+	steps := func(s updateSteps) bool { return s.steps }
 	return []pkgsStep{
 		{name: "release", picked: nix, run: (*updateRun).release, would: (*updateRun).release},
 		{name: "inputs", picked: nix, run: (*updateRun).inputs, would: (*updateRun).inputs},
@@ -137,6 +142,7 @@ func pkgsSteps() []pkgsStep {
 		{name: "switch", picked: nix, run: (*updateRun).switchNow},
 		{name: "pnpm", picked: pnpm, run: (*updateRun).pnpm, would: (*updateRun).pnpmWould},
 		{name: "brew", picked: brew, run: (*updateRun).brew, would: (*updateRun).brewWould},
+		{name: "steps", picked: steps, run: (*updateRun).steps, would: (*updateRun).stepsWould},
 	}
 }
 
@@ -276,7 +282,11 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	// Without the nix step there is no build to stop after: the upgrades
 	// would run, against --no-switch's promise.
 	if o.noSwitch && !picked.nix {
-		a.errorf("--no-switch changes nothing on this machine and --only pnpm or brew upgrades it: give one of them")
+		does := "pnpm or brew upgrades it"
+		if picked.steps {
+			does = "steps runs its after-switch steps"
+		}
+		a.errorf("--no-switch changes nothing on this machine and --only " + does + ": give one of them")
 		return ExitError{1}
 	}
 	r := &updateRun{a: a, o: o}
@@ -405,6 +415,9 @@ func (r *updateRun) pnpm() error      { return stepOK(r.a.pnpmUpgrade()) }
 func (r *updateRun) pnpmWould() error { return stepOK(r.a.pnpmWould()) }
 func (r *updateRun) brew() error      { return stepOK(r.a.brewUpgrade(r.o.greedy)) }
 func (r *updateRun) brewWould() error { return stepOK(r.a.brewWould(r.o.greedy)) }
+
+func (r *updateRun) steps() error      { return stepOK(r.a.stepsRun()) }
+func (r *updateRun) stepsWould() error { return stepOK(r.a.stepsCheck()) }
 
 // stepOK is a step's result from an upgrade that has named its own failure.
 func stepOK(ok bool) error {
@@ -575,4 +588,21 @@ func (a *App) brewWould(greedy bool) bool {
 		a.info(fmt.Sprintf("Homebrew: would upgrade %s%s %s → %s", it.Name, kind, it.Current, it.Latest))
 	}
 	return ok
+}
+
+// stepsRun runs the switched profile's after-switch steps (piste-update-steps
+// run, the terminal inherited), and says nothing when none is declared; false
+// when one failed, which the script has named.
+func (a *App) stepsRun() bool {
+	tool := a.stepsTool()
+	if tool == "" {
+		return true
+	}
+	a.info("Running the after-switch steps...")
+	if res, err := a.runner().Run(context.Background(), execx.Cmd{Argv: []string{tool, "run"}, Passthrough: true}); err != nil {
+		a.warn(fmt.Sprintf("After-switch steps: some failed (piste-update-steps run %s). To try again: %s pkgs update --only steps", failure(res, err), a.piste()))
+		return false
+	}
+	a.success("✓ After-switch steps done")
+	return true
 }

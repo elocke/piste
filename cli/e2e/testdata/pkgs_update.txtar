@@ -157,6 +157,82 @@ stdout '^  Upgrading:$'
 stdout '(?s)Version changes:.*\nRead the Upgrading notes above: your overlay may need a change for this release\.\n.*Building and switching\.\.\.\n.*Switch complete!'
 grep '^home-manager switch ' $WORK/calls
 
+# After-switch steps (piste.updateSteps): a fake piste-update-steps in the
+# switched profile. Without one, all of the above says nothing of them.
+mkdir $WORK/home/.nix-profile/bin
+cp $WORK/piste-update-steps $WORK/home/.nix-profile/bin/piste-update-steps
+chmod 0755 $WORK/home/.nix-profile/bin/piste-update-steps
+cp $WORK/piste-pnpm $WORK/fakebin/piste-pnpm
+chmod 0755 $WORK/fakebin/piste-pnpm
+
+# --dry-run: their checks, and no step.
+exec sh $WORK/reset.sh
+exec piste pkgs update --dry-run
+stdout '(?m)^After-switch steps:\n  refresh-plugins: one behind\n  tidy: nothing to report\nDry run: nothing changed\.$'
+grep '^piste-update-steps check$' $WORK/calls
+! grep 'piste-update-steps run' $WORK/calls
+
+# A check that fails: what the others said, the failed one named, exit 1.
+env STEPS_EXIT=1
+! exec piste pkgs update --dry-run --only steps
+stdout '^  refresh-plugins: one behind$'
+stdout '^After-switch steps: piste-update-steps check failed: tidy \(exit 3\)$'
+stdout '^Dry run: nothing changed\.$'
+env STEPS_EXIT=
+
+# --yes: last, after the switch and the pnpm globals.
+exec sh $WORK/reset.sh
+exec piste pkgs update --yes
+stdout '(?s)Switch complete!.*pnpm globals upgraded\nRunning the after-switch steps\.\.\.\nrefresh-plugins\.\.\.\ntidy\.\.\.\n✓ After-switch steps done\n'
+grep '(?s)\nhome-manager switch .*\npiste-pnpm upgrade\npiste-update-steps run\n$' $WORK/calls
+
+# Not switched: no step.
+exec sh $WORK/reset.sh
+exec piste pkgs update --no-switch
+! grep 'piste-update-steps' $WORK/calls
+
+# A pnpm upgrade that fails doesn't keep them from running; a step that
+# fails is named; exit 1, and the switch stands.
+exec sh $WORK/reset.sh
+env PNPM_UPGRADE_EXIT=1
+env STEPS_EXIT=1
+! exec piste pkgs update --yes
+stdout 'Switch complete!'
+stdout 'pnpm globals: some didn.t upgrade'
+stderr '^piste-update-steps: failed: tidy \(exit 3\)$'
+stdout '^After-switch steps: some failed \(piste-update-steps run exited 1\)\. To try again: piste pkgs update --only steps$'
+grep '(?s)\npiste-pnpm upgrade\npiste-update-steps run\n$' $WORK/calls
+env PNPM_UPGRADE_EXIT=
+env STEPS_EXIT=
+
+# --only steps: the steps alone.
+exec sh $WORK/reset.sh
+exec piste pkgs update --only steps
+cmp $WORK/calls $WORK/only-steps.calls
+! exec piste pkgs update --no-switch --only steps
+stderr '^--no-switch changes nothing on this machine and --only steps runs its after-switch steps: give one of them$'
+cmp $WORK/calls $WORK/only-steps.calls
+
+# No step declared, so no script: no output.
+rm $WORK/calls
+rm $WORK/home/.nix-profile/bin/piste-update-steps
+exec piste pkgs update --only steps
+! stdout .
+! stderr .
+! exists $WORK/calls
+
+-- piste-update-steps --
+#!/bin/sh
+echo "piste-update-steps $*" >> "$WORK/calls"
+case "$1" in
+check) printf 'refresh-plugins: one behind\ntidy: nothing to report\n' ;;
+run) printf 'refresh-plugins...\ntidy...\n' ;;
+esac
+[ -z "$STEPS_EXIT" ] && exit 0
+echo 'piste-update-steps: failed: tidy (exit 3)' >&2
+exit "$STEPS_EXIT"
+-- only-steps.calls --
+piste-update-steps run
 -- y.txt --
 y
 -- plain.sops.yaml --

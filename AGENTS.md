@@ -43,7 +43,7 @@ piste check             # Fast syntax check
 piste rollback          # Revert to the previous generation
 piste update            # Move the checkout and the overlay's engine pin to the newest release
 piste pkgs              # What's out of date, by owner (read-only)
-piste pkgs update       # Release, inputs, build, switch, then pnpm and brew upgrades
+piste pkgs update       # Release, inputs, build, switch, pnpm, brew, piste.updateSteps
 piste drift             # Packages installed outside Nix
 PISTE_AI=none piste fix # Rerun a failed build (piste-fix skill); plain fix starts an AI
 piste claude            # Claude Code at the checkout root, overlays added
@@ -152,6 +152,7 @@ piste.homeManagerModules.container # dev minus host-only bits (devcontainer imag
 piste.homeManagerModules.extras    # opt-in taste, beside any role (roles = [ "dev" "extras" ])
 piste.homeManagerModules.packages  # Package category options
 piste.homeManagerModules.pnpm      # piste.packages.pnpm (mkFlake imports it)
+piste.homeManagerModules.update-steps # piste.updateSteps (mkFlake imports it)
 piste.homeManagerModules.secrets   # sops-nix env var injection (opt-in)
 piste.homeManagerModules.sops      # sops-nix's own home module, re-exported
 piste.homeManagerModules.vscode    # VS Code config
@@ -187,7 +188,7 @@ piste.lib.mkFlake {
   #      (NixOS: nixosModules.platform's, in environment.systemPackages); a Mac,
   #      overlays.ai ahead of its overlays.
   #    Every host gets its wiring from mkFlake (its modules bring none of it):
-  #      homeManagerModules.sops (sops-nix's), .agents and .pnpm in the home,
+  #      homeManagerModules.sops (sops-nix's), .agents, .pnpm and .update-steps in the home,
   #      piste.packages.piste = the engine's piste (mkDefault; null leaves it out; on a
   #        Mac or NixOS host a system option, so piste is in the system packages), and
   #        there home-manager.extraSpecialArgs.piste (else infinite recursion).

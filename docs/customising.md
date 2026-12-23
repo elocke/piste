@@ -172,6 +172,28 @@ uninstall it: `pnpm rm -g <name>` does. A list you pass to
 `lib.mkPnpmInstallHook` keeps installing what is missing, but `piste pkgs
 update` doesn't upgrade it; move it to `piste.packages.pnpm` to have that.
 
+### Your own update steps
+
+For what neither Nix, pnpm nor Homebrew updates, such as a tool's plugins,
+declare a step in `home.nix`:
+
+```nix
+piste.updateSteps = [
+  {
+    name = "refresh-plugins";
+    run = "example-tool plugins update --yes";
+    check = "example-tool plugins outdated";
+  }
+];
+```
+
+`piste pkgs update` runs each `run`, in order, after the switch and the other
+upgrades. One that fails is named, the rest still run, and the command exits
+with an error; `piste pkgs update --only steps` runs them again. `check` is
+optional and must change nothing: `piste pkgs` and `piste pkgs update
+--dry-run` print what it says. Both are bash, stopped at the first line that
+fails, and are readable by every user of the machine: put no secret in them.
+
 ## Switching defaults off
 
 Step by step: [Drop a default](make-it-yours.md#drop-a-default).
