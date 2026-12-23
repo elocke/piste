@@ -300,9 +300,11 @@ func printPins(w io.Writer, r userscope.Report) {
 		fmt.Fprintln(w, "\nneeds your OK (these run code, so only their name moves them):")
 		for _, p := range r.NeedsOK {
 			fmt.Fprintln(w, "  "+item(p))
-			if p.Link != "" {
-				fmt.Fprintln(w, "    "+p.Link)
+			link := p.Link
+			if link == "" {
+				link = "no link to what changed"
 			}
+			fmt.Fprintln(w, "    "+link)
 			fmt.Fprintln(w, "    $ "+p.Command)
 		}
 	}

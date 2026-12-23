@@ -91,6 +91,30 @@ stdout 'mcp pysrv: couldn.t look for a newer one: HTTP Error 404'
 ! exec piste agents update pysrv --base ../engine/agents.base.toml
 stderr 'mcp pysrv: pypi:py-srv: HTTP Error 404'
 
+# A Codex plugin is offered a newer stable version only, with a link where its
+# source gives one.
+exec sh ../codex-before.sh
+exec piste agents update --zone ../codex-zone/agents
+exec sh ../codex-after.sh
+exec piste agents update --all --zone ../codex-zone/agents
+stdout 'agents.lock: no changes'
+stdout '  codex.plugin git@m \(1.0.0, newest 1.1.0\)\n    https://github.com/example/skills/compare/v1.0.0...v1.1.0\n'
+stdout '  codex.plugin local@m \(1.0.0, newest 2.0.0\)\n    https://github.com/example/skills/compare/v1.0.0...v2.0.0\n'
+stdout '  codex.plugin first@m \(0.9.0, newest 1.1.0\)\n    https://github.com/example/skills/releases/tag/v1.1.0\n'
+stdout '  codex.plugin npm@m \(1.0.0, newest 1.2.0\)\n    https://www.npmjs.com/package/example-cli/v/1.2.0\n'
+stdout '  codex.plugin remote@m \(1.0.0, newest 1.1.0\)\n    no link to what changed\n'
+stdout '  codex.plugin untagged@m \(5.0.0, newest 5.1.0\)\n    no link to what changed\n'
+! stdout 'down@m'
+! stdout 'pre@m'
+stdout '^  codex.plugin hash@m: its version isn.t X.Y.Z$'
+
+# --from-installed records what is installed, and asks for nothing.
+exec piste agents update --all --from-installed --zone ../codex-zone/agents
+! stdout 'needs your OK'
+stdout '^~ codex.plugin down@m: version: 2.0.0 -> 1.0.0$'
+stdout '^~ codex.plugin pre@m: version: 1.0.0 -> 1.1.0-rc.1$'
+stdout '^~ codex.plugin remote@m: version: 1.0.0 -> 1.1.0$'
+
 # A hold needs a reason.
 exec sh -c 'printf "\n[[skill]]\nname = \"x\"\nsource = \"github:example/skills\"\nhold = true\n" >> agents/agents.toml'
 ! exec piste agents update --all --base ../engine/agents.base.toml
@@ -114,6 +138,7 @@ echo "$*" >> "$WORK/claude.calls"
 mkdir -p "$CLAUDE_CONFIG_DIR/plugins"
 case "$1 $2 $3" in
 "plugin marketplace add") echo "$4" > "$CLAUDE_CONFIG_DIR/market" ;;
+"plugin marketplace list") echo '[]' ;;
 "plugin install "*)
   v=$(cat "$(cat "$CLAUDE_CONFIG_DIR/market")/version")
   echo "$3 $v" >> "$CLAUDE_CONFIG_DIR/list"
@@ -126,6 +151,40 @@ esac
 cat "$WORK/codex.json"
 -- codex.json --
 {"installed": [{"pluginId": "helper@codex-market", "version": "1.0.0", "source": {"source": "remote"}}]}
+-- codex-before.sh --
+set -e
+cd "$WORK"
+mkdir -p codex-zone/agents
+for n in git local first npm remote untagged down pre hash; do
+  printf '[[codex.plugin]]\nid = "%s@m"\n' "$n"
+done > codex-zone/agents/agents.toml
+cp codex-installed-before.json codex.json
+-- codex-after.sh --
+cp "$WORK/codex-installed-after.json" "$WORK/codex.json"
+-- codex-installed-before.json --
+{"installed": [
+  {"pluginId": "git@m", "version": "1.0.0", "source": {"source": "git", "url": "https://github.com/example/skills.git"}},
+  {"pluginId": "local@m", "version": "1.0.0", "source": {"source": "local", "path": "/plugins/local"}, "marketplaceSource": {"sourceType": "git", "source": "https://github.com/example/skills"}},
+  {"pluginId": "first@m", "version": "0.9.0", "source": {"source": "git-subdir", "url": "https://github.com/example/skills.git", "path": "first"}},
+  {"pluginId": "npm@m", "version": "1.0.0", "source": {"source": "npm", "package": "example-cli"}},
+  {"pluginId": "remote@m", "version": "1.0.0", "source": {"source": "remote"}},
+  {"pluginId": "untagged@m", "version": "5.0.0", "source": {"source": "git", "url": "https://github.com/example/skills.git"}},
+  {"pluginId": "down@m", "version": "2.0.0", "source": {"source": "remote"}},
+  {"pluginId": "pre@m", "version": "1.0.0", "source": {"source": "remote"}},
+  {"pluginId": "hash@m", "version": "11c74d6b", "source": {"source": "remote"}}
+]}
+-- codex-installed-after.json --
+{"installed": [
+  {"pluginId": "git@m", "version": "1.1.0", "source": {"source": "git", "url": "https://github.com/example/skills.git"}},
+  {"pluginId": "local@m", "version": "2.0.0", "source": {"source": "local", "path": "/plugins/local"}, "marketplaceSource": {"sourceType": "git", "source": "https://github.com/example/skills"}},
+  {"pluginId": "first@m", "version": "1.1.0", "source": {"source": "git-subdir", "url": "https://github.com/example/skills.git", "path": "first"}},
+  {"pluginId": "npm@m", "version": "1.2.0", "source": {"source": "npm", "package": "example-cli"}},
+  {"pluginId": "remote@m", "version": "1.1.0", "source": {"source": "remote"}},
+  {"pluginId": "untagged@m", "version": "5.1.0", "source": {"source": "git", "url": "https://github.com/example/skills.git"}},
+  {"pluginId": "down@m", "version": "1.0.0", "source": {"source": "remote"}},
+  {"pluginId": "pre@m", "version": "1.1.0-rc.1", "source": {"source": "remote"}},
+  {"pluginId": "hash@m", "version": "22d85e7c", "source": {"source": "remote"}}
+]}
 -- repos.sh --
 set -e
 export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z

@@ -24,6 +24,7 @@ needs your OK (these run code, so only their name moves them):
     https://www.npmjs.com/package/example-cli/v/1.2.0
     $ piste agents update --base ../engine/agents.base.toml cli
   codex.plugin helper@codex-market (1.0.0, newest 1.1.0)
+    no link to what changed
     $ piste agents update --base ../engine/agents.base.toml helper@codex-market
 
 held:
