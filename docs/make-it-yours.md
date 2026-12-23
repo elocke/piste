@@ -245,8 +245,8 @@ If the build still fails and an input followed a release or an agent pin moved,
 `agents.lock` back to what the plain input update left, along with any hash it
 re-derived, and builds once more. It names what it rolled back, with the old and
 new version of each. Your piste release and the plain input update stay, and so
-do lock entries filled in for skills you just declared or dropped with ones you
-removed. A marked hash that is stale without the moves too is re-derived again.
+do lock changes that follow your own edits of `agents.toml`: a skill you
+declared, removed or changed. A marked hash that is stale without the moves too is re-derived again.
 
 - If that build works, the run switches and carries on. It names the rollback
   again at the end and exits with an error. The next run makes the same moves

@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -110,12 +109,7 @@ func (r *updateRun) agents() error {
 			return failed(err)
 		}
 		moved = "moved"
-		for _, c := range plan.Changes {
-			if c.Op == "~" {
-				r.moves = append(r.moves, "agent pin "+c.String())
-			}
-		}
-		if err := r.keepFillIns(plan.Changes, tomlFile, lockFile, was); err != nil {
+		if err := r.keepUnmoved(plan.Changes, tomlFile, lockFile, was); err != nil {
 			return err
 		}
 	}
@@ -123,42 +117,78 @@ func (r *updateRun) agents() error {
 	return stepOK(len(plan.Unreached) == 0)
 }
 
-// keepFillIns has a rollback undo only the moves (~) among changes, once they
-// are written: an entry filled in for a newly declared item (+), with the tag
-// it moved to in agents.toml, and one dropped with its item (-) stay, as the
-// build needs the lock to match what is declared. was is the lock before.
-func (r *updateRun) keepFillIns(changes []userscope.Change, tomlFile, lockFile string, was userscope.ByKind) error {
-	if !slices.ContainsFunc(changes, func(c userscope.Change) bool { return c.Op != "~" }) {
-		return nil
+// declaredRefs is each skill's ref in an agents.toml.
+func declaredRefs(text []byte) (map[string]string, error) {
+	var declared struct {
+		Skill []struct{ Name, Ref string }
 	}
+	if err := toml.Unmarshal(text, &declared); err != nil {
+		return nil, err
+	}
+	refs := map[string]string{}
+	for _, s := range declared.Skill {
+		refs[s.Name] = s.Ref
+	}
+	return refs, nil
+}
+
+// movedPin says whether the update itself moved a pin, from its lock entries
+// and the refs in agents.toml before the step: a skill (the one kind that moves
+// unasked) that was locked as it is declared. Any other change follows the
+// declarations: an item added or removed, or one changed by hand since.
+func movedPin(c userscope.Change, was, now userscope.Item, declared map[string]string) bool {
+	if c.Op != "~" || c.Kind != "skill" || was["source"] != now["source"] || was["path"] != now["path"] {
+		return false
+	}
+	ref, _ := was["ref"].(string)
+	if own, ok := declared[c.Name]; ok {
+		return ref == own
+	}
+	return was["ref"] == now["ref"] // the catalog's: an update never moves its ref
+}
+
+// keepUnmoved records the pins the update moved, once they are written, and
+// has a rollback undo only those: every other change to the lock, and the tag
+// such a skill got in agents.toml, stays, as the build needs the lock to match
+// what is declared. was is the lock before.
+func (r *updateRun) keepUnmoved(changes []userscope.Change, tomlFile, lockFile string, was userscope.ByKind) error {
 	lock, err := userscope.LoadLock(lockFile)
 	if err != nil {
 		return err
 	}
 	text := string(r.rollsBackTo(tomlFile))
-	var declared struct {
-		Skill []struct{ Name, Ref string }
-	}
-	if err := toml.Unmarshal([]byte(text), &declared); err != nil {
+	before, err := declaredRefs([]byte(text))
+	if err != nil {
 		return fmt.Errorf("%s: %w", tomlFile, err)
 	}
+	written, err := os.ReadFile(tomlFile)
+	if err != nil {
+		return err
+	}
+	after, err := declaredRefs(written)
+	if err != nil {
+		return fmt.Errorf("%s: %w", tomlFile, err)
+	}
+	moved := map[string]bool{} // skills
 	for _, c := range changes {
-		switch {
-		case c.Op == "~":
-			lock[c.Kind][c.Name] = was[c.Kind][c.Name]
-		case c.Op == "+" && c.Kind == "skill": // the only kind whose ref moves unasked
-			ref, _ := lock[c.Kind][c.Name]["ref"].(string)
-			for _, s := range declared.Skill {
-				if s.Name != c.Name || s.Ref == ref {
-					continue
-				}
-				if text, err = edit.SetTOMLValue(text, []string{"skill"}, "name", s.Name, "ref", s.Ref, ref); err != nil {
-					return fmt.Errorf("%s: skill %s: %w", tomlFile, s.Name, err)
-				}
-			}
+		old := was[c.Kind][c.Name]
+		if movedPin(c, old, lock[c.Kind][c.Name], before) {
+			moved[c.Name] = true
+			lock[c.Kind][c.Name] = old
+			r.moves = append(r.moves, "agent pin "+c.String())
+		}
+	}
+	for name, ref := range after {
+		if moved[name] || ref == before[name] {
+			continue
+		}
+		if text, err = edit.SetTOMLValue(text, []string{"skill"}, "name", name, "ref", before[name], ref); err != nil {
+			return fmt.Errorf("%s: skill %s: %w", tomlFile, name, err)
 		}
 	}
 	r.rollBackTo(tomlFile, []byte(text))
-	r.rollBackTo(lockFile, []byte(userscope.DumpLock(lock, "")))
+	if len(moved) < len(changes) {
+		r.rollBackTo(lockFile, []byte(userscope.DumpLock(lock, "")))
+	}
 	return nil
 }
