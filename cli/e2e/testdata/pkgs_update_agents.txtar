@@ -124,7 +124,63 @@ cp agents/agents.lock $WORK/flaky.lock
 ! exec piste agents update flaky --base $WORK/home/piste/agents/agents.base.toml
 stderr 'prefetch .*text/flaky.*'
 cmp agents/agents.lock $WORK/flaky.lock
+
+# The same failure on a skill whose path was edited by hand since: its lock
+# entry isn't for what agents.toml says, so it isn't "left as locked". Neither
+# file changes for it, it is named, the rest moves, exit 1.
+exec sh $WORK/reset.sh
+exec sh -c 'sed s,text/flaky,text/one, $WORK/flaky.toml >> agents/agents.toml'
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+exec sh $WORK/entry.sh flaky $WORK/flaky.before
+exec sh -c 'cat $WORK/before.toml $WORK/flaky.toml > agents/agents.toml'
+! exec piste pkgs update --only agents
+stdout '^  ~ skill one: ref: v1.0.0 -> v2.0.0; commit: '
+stdout '(?s)\ncan.t lock:\n  skill flaky \(v1\.0\.0\): its lock entry doesn.t match agents\.toml, and prefetch https://[^\n]*error: disk full'
+! stdout '(?s)left as locked:\n[^:]*skill flaky'
+! stdout '~ skill flaky'
+grep '(?s)name   = "flaky".*path   = "text/flaky"\nref    = "v1\.0\.0"' agents/agents.toml
+exec sh $WORK/entry.sh flaky $WORK/flaky.after
+cmp $WORK/flaky.after $WORK/flaky.before
+# So does one whose repo can't be read.
+exec sh $WORK/reset.sh
+exec sh -c 'printf "path = \"text/one\"\n" > $WORK/lost.path; sed "/^source = \"github:example.lost\"$/r $WORK/lost.path" $WORK/before.toml > agents/agents.toml'
+! exec piste pkgs update --only agents
+stdout '(?s)\ncan.t lock:\n  skill lost \([0-9a-f]{12}\): its lock entry doesn.t match agents\.toml, and git ls-remote '
 env PREFETCH_FAILS=
+
+# A lock entry with the current commit and no narHash: a preview says so, with
+# no prefetch; the real run fills it in.
+exec sh $WORK/reset.sh
+exec sh -c 'cat $WORK/flaky.toml >> agents/agents.toml; sed -i.bak s/v1.0.0/v2.0.0/ agents/agents.toml; sed -i.bak s,text/flaky,text/one, agents/agents.toml'
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+exec sh $WORK/no-hash.sh flaky
+cp agents/agents.lock $WORK/incomplete.lock
+exec sh -c ': > $WORK/calls'
+! exec piste pkgs update --dry-run --only agents
+stdout '(?s)\nincomplete in agents\.lock \(an update fills it in\):\n  skill flaky \(v2\.0\.0\): no narHash\n'
+! grep '^nix prefetch' $WORK/calls
+cmp agents/agents.lock $WORK/incomplete.lock
+exec piste pkgs
+stdout '^  skill flaky \(v2\.0\.0\): no narHash$'
+# The prefetch fails: named, and nothing changes for it.
+env PREFETCH_FAILS=text/one
+! exec piste pkgs update --only agents
+stdout '(?s)\ncan.t lock:\n  skill flaky \(v2\.0\.0\): its lock entry has no narHash, and prefetch '
+! stdout 'incomplete in agents.lock'
+exec sh $WORK/entry.sh flaky $WORK/flaky.after
+! grep narHash $WORK/flaky.after
+env PREFETCH_FAILS=
+! exec piste pkgs update --only agents
+stdout '^  ~ skill flaky: narHash: none -> sha256-of-'
+stdout '^  skill flaky \(v2\.0\.0\): no narHash$'
+exec sh $WORK/entry.sh flaky $WORK/flaky.after
+grep '^narHash *= "sha256-of-' $WORK/flaky.after
+# With no name either, at the commit it had.
+exec sh $WORK/no-hash.sh newest
+exec sh $WORK/entry.sh newest $WORK/newest.before
+exec sh $WORK/later.sh
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+stdout '^~ skill newest: narHash: none -> sha256-of-[0-9a-f]+( \(https:.*\))?$'
 
 # A plugin that isn't locked yet: a preview lists it with its marketplace and
 # doesn't install it anywhere; the real run reads its version from a scratch
@@ -257,6 +313,16 @@ commit() { sed -n "/^name *= \"$2\"$/,/^\$/s/^commit *= //p" "$1"; }
 for n; do
   [ "$(commit agents/agents.lock "$n")" = "$(commit "$WORK/before.lock" "$n")" ] || exit 1
 done
+-- entry.sh --
+# The lock entry of skill $1, to the file $2.
+awk -v n="$1" 'BEGIN { RS = ""; ORS = "\n" } $0 ~ "name *= \"" n "\"" ' agents/agents.lock > "$2"
+-- no-hash.sh --
+# The lock entry of skill $1 loses its narHash.
+sed "/^name *= \"$1\"\$/,/^\$/{/^narHash/d;}" agents/agents.lock > t
+mv t agents/agents.lock
+-- later.sh --
+git -C "$WORK/work/skills" commit -q --allow-empty -m later
+git -C "$WORK/work/skills" push -q origin main
 -- reset.sh --
 git -C "$WORK/home/piste" -c advice.detachedHead=false checkout -q v0.1.0
 cp "$WORK/mine.flake.nix" "$WORK/home/piste/overlays/mine/flake.nix"

@@ -15,6 +15,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +45,12 @@ type Report struct {
 	// couldn't fetch: left as locked
 	// (UpdateOptions.SkipUnreachable).
 	Unreached []Pin
+	// Unlocked are the ones whose lock entry (none, or left as it is) isn't a
+	// pin of what agents.toml declares, so that they aren't left as locked.
+	Unlocked []Pin
+	// Incomplete are the locked skills whose entry lacked its commit or
+	// narHash (Reason): the update fills it in.
+	Incomplete []Pin
 }
 
 const (
@@ -189,15 +197,63 @@ func skillDir(it Item) string {
 	return "."
 }
 
-// unreached reports a skill whose repo couldn't be read, to be left as locked;
-// false when the update doesn't go past that.
+// unreached reports a skill that couldn't be read: its lock entry stays as it
+// is, in Unlocked when that isn't a pin of what is declared. False when the
+// update doesn't go past that.
 func (m *mover) unreached(name string, err error) bool {
 	if !m.skipUnreachable {
 		return false
 	}
-	p := Pin{Kind: "skill", Name: name, From: pinText(m.z.Decls["skill"][name], m.old["skill"][name]), Reason: oneLine(err)}
-	m.report.Unreached = append(m.report.Unreached, p)
+	it, prev := m.z.Decls["skill"][name], m.old["skill"][name]
+	p := Pin{Kind: "skill", Name: name, From: pinText(it, prev), Reason: oneLine(err)}
+	why := ""
+	if prev == nil {
+		why = "it has no lock entry"
+	} else if !sameSkill(prev, it) {
+		why = "its lock entry doesn't match agents.toml"
+	} else if lacks := SkillLacks(prev); lacks != "" {
+		why = "its lock entry has " + lacks
+	}
+	if why == "" {
+		m.report.Unreached = append(m.report.Unreached, p)
+	} else {
+		p.Reason = why + ", and " + p.Reason
+		m.report.Unlocked = append(m.report.Unlocked, p)
+	}
 	return true
+}
+
+// gaveUp: unreached has reported the skill.
+func (m *mover) gaveUp(name string) bool {
+	is := func(p Pin) bool { return p.Name == name }
+	return slices.ContainsFunc(m.report.Unreached, is) || slices.ContainsFunc(m.report.Unlocked, is)
+}
+
+var sriHash = regexp.MustCompile(`^sha(256|512)-.`)
+
+// SkillLacks is what a skill's lock entry needs and doesn't have, "" for a
+// whole one.
+func SkillLacks(e Item) string {
+	var lacks []string
+	for _, f := range []struct {
+		name string
+		form *regexp.Regexp
+	}{{"commit", hex40}, {"narHash", sriHash}} {
+		if v, _ := e[f.name].(string); v == "" {
+			lacks = append(lacks, "no "+f.name)
+		} else if !f.form.MatchString(v) {
+			lacks = append(lacks, "a malformed "+f.name)
+		}
+	}
+	return strings.Join(lacks, " and ")
+}
+
+// lockedCommit is the commit a skill is locked at, "" for none.
+func lockedCommit(e Item) string {
+	if c := gs(e, "commit"); hex40.MatchString(c) {
+		return c
+	}
+	return ""
 }
 
 // leave gives up on moving a skill after err: its lock entry stays as it was,
@@ -242,7 +298,7 @@ func (m *mover) unmove(name string) error {
 func (m *mover) newestSkill(name, url string, prev Item) (string, error) {
 	it := m.z.Decls["skill"][name]
 	commit, err := m.resolve(url, gs(it, "ref"))
-	was := gs(prev, "commit")
+	was := lockedCommit(prev)
 	if err != nil || was == "" || was == commit || !sameSkill(prev, it) {
 		return commit, err
 	}

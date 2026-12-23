@@ -353,6 +353,11 @@ shown, and no plugin is installed to read its version.
 
 A skill whose repo can't be read, or whose files Nix can't fetch, is left as
 locked and named with the reason, the rest still move, and the command exits 1.
+If its lock entry isn't for what `agents.toml` says (you changed its path, say),
+lacks its `commit` or `narHash`, or isn't there, it is listed under `can't lock`:
+neither file changes for it, and a build may refuse the old entry until an update
+succeeds or you undo your edit. An entry that only lacks something is listed as
+incomplete, and the next update that can fetch the skill fills it in.
 
 ### What the policy checks, and what it doesn't
 
