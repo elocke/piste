@@ -13,6 +13,7 @@ package cli
 // overlay's flake.nix and flake.lock, left for the person to commit.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,12 +21,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/elocke/piste/cli/internal/execx"
 	"github.com/elocke/piste/cli/internal/outdated"
+	"github.com/elocke/piste/cli/internal/platform"
 	"github.com/elocke/piste/cli/internal/release"
 	"github.com/elocke/piste/cli/internal/workspace"
 )
@@ -103,107 +106,240 @@ func newPkgsUpdate(a *App) *cobra.Command {
 	return c
 }
 
+// pkgsStep is one part of pkgs update; pkgsSteps lists them in order. A
+// step's run or would returns nil, errStepFailed (it has named what failed:
+// the run goes on and exits 1), errStopUpdate (no later step runs: not a
+// failure) or an error that ends the run.
+type pkgsStep struct {
+	name string
+	// picked says whether --only's choice includes the step.
+	picked func(updateSteps) bool
+	// run does the step; would is its --dry-run form, which changes nothing
+	// (nil: a dry run has nothing to say).
+	run, would func(*updateRun) error
+}
+
+var (
+	errStepFailed = errors.New("a pkgs update step failed")
+	errStopUpdate = errors.New("pkgs update stops here")
+)
+
+// pkgsSteps are pkgs update's steps. The upgrades follow the switch (see
+// above), so a nix step that fails or stops keeps them from running.
+func pkgsSteps() []pkgsStep {
+	nix := func(s updateSteps) bool { return s.nix }
+	pnpm := func(s updateSteps) bool { return s.pnpm }
+	brew := func(s updateSteps) bool { return s.brew }
+	return []pkgsStep{
+		{name: "release", picked: nix, run: (*updateRun).release, would: (*updateRun).release},
+		{name: "inputs", picked: nix, run: (*updateRun).inputs, would: (*updateRun).inputs},
+		{name: "build", picked: nix, run: (*updateRun).build},
+		{name: "switch", picked: nix, run: (*updateRun).switchNow},
+		{name: "pnpm", picked: pnpm, run: (*updateRun).pnpm, would: (*updateRun).pnpmWould},
+		{name: "brew", picked: brew, run: (*updateRun).brew, would: (*updateRun).brewWould},
+	}
+}
+
+// buildFix is what a failed build may be retried after: it reports whether it
+// changed something worth building again.
+type buildFix func(*updateRun) (changed bool, err error)
+
+// pkgsBuildFixes are the build step's fixes, tried in order.
+func pkgsBuildFixes() []buildFix { return []buildFix{(*updateRun).rederiveHashes} }
+
+// buildWith runs build and, while it fails, the next fix: after one that
+// changed something it builds again. The exit code is the last build's.
+func (r *updateRun) buildWith(fixes []buildFix, build func() (int, error)) (int, error) {
+	rc, err := build()
+	for _, fix := range fixes {
+		if err != nil || rc == 0 {
+			break
+		}
+		changed, ferr := fix(r)
+		if ferr != nil {
+			return rc, ferr
+		}
+		if changed {
+			rc, err = build()
+		}
+	}
+	return rc, err
+}
+
+// updateRun is one run of pkgs update: its flags, and what a step leaves for
+// the later ones.
+type updateRun struct {
+	a *App
+	o pkgsUpdateOpts
+
+	// The release step's: the platform, the checkout, the overlay's name in
+	// it and the checkout's move.
+	p          platform.Platform
+	root, name string
+	mv         checkoutMove
+
+	// built is what the last build printed; kept only while a line of the
+	// overlay is marked for a fix to read it (hashfix.go).
+	built syncBuffer
+
+	// kept is what each file a step may move held before the run.
+	kept []keptFile
+}
+
+// keptFile is one file as the run first found it.
+type keptFile struct {
+	path    string
+	held    []byte
+	existed bool
+}
+
+// keep records what each path holds: a step calls it before it changes a
+// file. The first record of a path stands.
+func (r *updateRun) keep(paths ...string) {
+	for _, path := range paths {
+		if slices.ContainsFunc(r.kept, func(k keptFile) bool { return k.path == path }) {
+			continue
+		}
+		b, err := os.ReadFile(path)
+		r.kept = append(r.kept, keptFile{path: path, held: b, existed: err == nil})
+	}
+}
+
+// moved are the kept files that have changed since.
+func (r *updateRun) moved() []string {
+	var paths []string
+	for _, k := range r.kept {
+		b, err := os.ReadFile(k.path)
+		if (err == nil) != k.existed || !bytes.Equal(b, k.held) {
+			paths = append(paths, k.path)
+		}
+	}
+	return paths
+}
+
+// commitFiles names the overlay's files to commit: its flake.nix and
+// flake.lock, and whichever other file moved.
+func (r *updateRun) commitFiles(moved []string) string {
+	names := []string{"flake.nix", "flake.lock"}
+	for _, path := range moved {
+		rel, err := filepath.Rel(r.p.FlakeDir, path)
+		if err == nil && !slices.Contains(names, rel) {
+			names = append(names, rel)
+		}
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " and " + names[last]
+}
+
+// runSteps runs the steps picked, in order.
+func (r *updateRun) runSteps(steps []pkgsStep, picked updateSteps) error {
+	failed := false
+	for _, s := range steps {
+		do := s.run
+		if r.o.dryRun {
+			do = s.would
+		}
+		if do == nil || !s.picked(picked) {
+			continue
+		}
+		err := do(r)
+		if errors.Is(err, errStopUpdate) {
+			break
+		}
+		if errors.Is(err, errStepFailed) {
+			failed = true
+		} else if err != nil {
+			return err
+		}
+	}
+	if r.o.dryRun {
+		r.a.info("Dry run: nothing changed.")
+	}
+	if failed {
+		return ExitError{1}
+	}
+	return nil
+}
+
 // pkgsUpdate is piste pkgs update. The commit hint, when the overlay's
-// files changed, is its last line, whatever ends the run.
+// files moved, is its last line, whatever ends the run.
 func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	if o.yes && o.noSwitch {
 		a.errorf("--yes switches without asking and --no-switch never switches: give one of them")
 		return ExitError{1}
 	}
-	steps, err := stepsFor(o.only, runtime.GOOS == "darwin")
+	picked, err := stepsFor(o.only, runtime.GOOS == "darwin")
 	if err != nil {
 		a.errorf(err.Error())
 		return ExitError{1}
 	}
 	// Without the nix step there is no build to stop after: the upgrades
 	// would run, against --no-switch's promise.
-	if o.noSwitch && !steps.nix {
+	if o.noSwitch && !picked.nix {
 		a.errorf("--no-switch changes nothing on this machine and --only pnpm or brew upgrades it: give one of them")
 		return ExitError{1}
 	}
-	if steps.nix {
-		commit, upgrade, err := a.pkgsUpdateNix(o)
-		if commit != "" {
-			defer a.info(fmt.Sprintf("Commit %s's flake.nix and flake.lock once it works.", commit))
+	r := &updateRun{a: a, o: o}
+	defer func() {
+		if moved := r.moved(); len(moved) > 0 {
+			a.info(fmt.Sprintf("Commit overlays/%s's %s once it works.", r.name, r.commitFiles(moved)))
 		}
-		if err != nil || !upgrade {
-			return err
-		}
-	}
-	ok := true
-	if steps.pnpm {
-		if o.dryRun {
-			ok = a.pnpmWould() && ok
-		} else {
-			ok = a.pnpmUpgrade() && ok
-		}
-	}
-	if steps.brew {
-		if o.dryRun {
-			ok = a.brewWould(o.greedy) && ok
-		} else {
-			ok = a.brewUpgrade(o.greedy) && ok
-		}
-	}
-	if o.dryRun {
-		a.info("Dry run: nothing changed.")
-	}
-	if !ok {
-		return ExitError{1}
-	}
-	return nil
+	}()
+	return r.runSteps(pkgsSteps(), picked)
 }
 
-// pkgsUpdateNix is the engine, the inputs, the build and the switch, for
-// this machine's overlay. commit is the overlay ("overlays/<name>") when
-// its flake.nix or flake.lock changed; upgrade, whether the pnpm and
-// Homebrew upgrades follow: the machine switched, or a dry run.
-func (a *App) pkgsUpdateNix(o pkgsUpdateOpts) (commit string, upgrade bool, err error) {
+// release finds this machine's overlay and moves the checkout to the newest
+// release. A git refusal stops before any overlay is touched.
+func (r *updateRun) release() error {
+	a := r.a
 	p, err := a.plat()
 	if err != nil {
-		return "", false, err
+		return err
 	}
 	root, err := checkoutRoot()
 	if err != nil {
 		a.errorf(err.Error())
-		return "", false, ExitError{1}
+		return ExitError{1}
 	}
 	name, in := workspace.OverlayOf(root, p.FlakeDir)
 	if !in {
 		a.errorf(fmt.Sprintf("piste pkgs update moves an overlay of the piste checkout, and %s isn't one: run it in %s/overlays/<name>, or give --overlay <name>", p.FlakeDir, root))
-		return "", false, ExitError{1}
+		return ExitError{1}
 	}
-	label := "overlays/" + name
-
-	// 1 and 2: the checkout, then this overlay's pin and inputs. A git
-	// refusal stops before any overlay is touched.
-	mv, err := a.moveCheckout(o.dryRun, []string{name})
+	mv, err := a.moveCheckout(r.o.dryRun, []string{name})
 	if err != nil {
-		return "", false, err
+		return err
 	}
-	changed, ok := a.updateOverlayPin(mv.Root, name, mv.Newest, o.dryRun)
-	if !ok {
-		a.errorf(fmt.Sprintf("Fix %s above, then run piste pkgs update again.", label))
-		return "", false, ExitError{1}
-	}
-	a.otherPins(mv.Root, name, mv.Newest)
-	if changed {
-		commit = label
-	}
-	if o.dryRun {
-		return "", true, nil
-	}
+	r.p, r.root, r.name, r.mv = p, root, name, mv
+	return nil
+}
 
-	// 3: the build, with the version diff when nh is here.
+// inputs moves this overlay's engine pin and updates its inputs.
+func (r *updateRun) inputs() error {
+	a := r.a
+	label := "overlays/" + r.name
+	dir := filepath.Join(r.mv.Root, "overlays", r.name)
+	r.keep(filepath.Join(dir, "flake.nix"), filepath.Join(dir, "flake.lock"))
+	if _, ok := a.updateOverlayPin(r.mv.Root, r.name, r.mv.Newest, r.o.dryRun); !ok {
+		a.errorf(fmt.Sprintf("Fix %s above, then run piste pkgs update again.", label))
+		return ExitError{1}
+	}
+	a.otherPins(r.mv.Root, r.name, r.mv.Newest)
+	return nil
+}
+
+// build builds the overlay, with the version diff when nh is here.
+func (r *updateRun) build() error {
+	a, p := r.a, r.p
 	eo, err := a.engineOverride(p)
 	if err != nil {
-		return commit, false, err
+		return err
 	}
 	var argv []string
 	if _, nerr := exec.LookPath("nh"); nerr == nil {
 		t, err := a.gendiffTarget(p, "")
 		if err != nil {
-			return commit, false, err
+			return err
 		}
 		argv = a.gendiffCmd(p, t, eo)
 		a.announceFlake(p, &eo)
@@ -211,48 +347,71 @@ func (a *App) pkgsUpdateNix(o pkgsUpdateOpts) (commit string, upgrade bool, err 
 	} else {
 		t, err := a.targetFor(p, "")
 		if err != nil {
-			return commit, false, err
+			return err
 		}
 		if argv, err = a.buildCmd(p, t, false, eo); err != nil {
-			return commit, false, err
+			return err
 		}
 		a.announceFlake(p, &eo)
 		a.info("Building (nh isn't installed, so no version changes are shown)...")
 	}
-	rc, err := a.pass(argv, "")
+	// Capturing pipes the build's output, which changes how nix draws its
+	// progress: only an overlay with a marked hash pays that.
+	build := func() (int, error) { return a.pass(argv, "") }
+	if len(markedLines(p.FlakeDir)) > 0 {
+		build = func() (int, error) {
+			r.built.Reset()
+			return a.passTo(argv, "", &r.built)
+		}
+	}
+	rc, err := r.buildWith(pkgsBuildFixes(), build)
 	if err != nil {
-		return commit, false, err
+		return err
 	}
 	if rc != 0 {
 		a.errorf(fmt.Sprintf("Build failed (exit code %d): nothing on this machine changed.", rc))
 		a.fixHint("")
-		return commit, false, ExitError{1}
+		return ExitError{1}
 	}
+	return nil
+}
 
-	// 4: the switch, asked for. A release's Upgrading notes, printed with
-	// the move above, are named again just before it (--yes doesn't wait).
+// switchNow switches, once asked. A release's Upgrading notes, printed with
+// the checkout's move, are named again just before it (--yes doesn't wait).
+func (r *updateRun) switchNow() error {
+	a := r.a
 	notSwitched := "nothing on this machine changed. To apply: " + a.piste() + " switch"
-	if mv.Upgrading && !o.noSwitch {
+	if r.mv.Upgrading && !r.o.noSwitch {
 		a.warn("Read the Upgrading notes above: your overlay may need a change for this release.")
 	}
 	switch {
-	case o.noSwitch:
+	case r.o.noSwitch:
 		a.info("Not switched (--no-switch): " + notSwitched)
-		return commit, false, nil
-	case !o.yes:
+		return errStopUpdate
+	case !r.o.yes:
 		yes, err := a.askSwitchNow()
 		if err != nil {
-			return commit, false, err
+			return err
 		}
 		if !yes {
 			a.info("Not switched: " + notSwitched)
-			return commit, false, nil
+			return errStopUpdate
 		}
 	}
-	if err := a.runSwitch("", false, false); err != nil {
-		return commit, false, err
+	return a.runSwitch("", false, false)
+}
+
+func (r *updateRun) pnpm() error      { return stepOK(r.a.pnpmUpgrade()) }
+func (r *updateRun) pnpmWould() error { return stepOK(r.a.pnpmWould()) }
+func (r *updateRun) brew() error      { return stepOK(r.a.brewUpgrade(r.o.greedy)) }
+func (r *updateRun) brewWould() error { return stepOK(r.a.brewWould(r.o.greedy)) }
+
+// stepOK is a step's result from an upgrade that has named its own failure.
+func stepOK(ok bool) error {
+	if !ok {
+		return errStepFailed
 	}
-	return commit, true, nil
+	return nil
 }
 
 // askSwitchNow asks "Switch now?" before pkgs update's switch. Ctrl+C at

@@ -292,6 +292,11 @@ func (a *App) checkDarwinRebuild() error {
 
 // pass runs argv with the terminal inherited and returns its exit code.
 func (a *App) pass(argv []string, dir string) (int, error) {
+	return a.passTo(argv, dir, nil)
+}
+
+// passTo is pass with the command's output copied into also (nil: not).
+func (a *App) passTo(argv []string, dir string, also io.Writer) (int, error) {
 	if argv[0] == "nix" {
 		if err := a.checkNix(); err != nil {
 			return 1, err
@@ -304,6 +309,9 @@ func (a *App) pass(argv []string, dir string) (int, error) {
 	// (switchlog.go): through a pipe, so nix prints plain lines.
 	if rec := a.teeing(); rec != nil {
 		c.Stdout, c.Stderr = io.MultiWriter(a.Stdout, rec), io.MultiWriter(a.Stderr, rec)
+	}
+	if also != nil {
+		c.Stdout, c.Stderr = io.MultiWriter(c.Stdout, also), io.MultiWriter(c.Stderr, also)
 	}
 	err := c.Run()
 	var ee *exec.ExitError
