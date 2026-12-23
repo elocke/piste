@@ -22,9 +22,13 @@ import (
 )
 
 var (
-	// nom puts a border before each line of the copy in its summary.
-	mismatchError = regexp.MustCompile(`hash mismatch in fixed-output derivation '/nix/store/[a-z0-9]+-([^'/]+)\.drv':\s*\n.*?specified:\s*(\S+).*\n.*?got:\s*(\S+)`)
-	hashMarker    = regexp.MustCompile(`#\s*piste:\s*hash-for\s+([A-Za-z0-9+._?=-]+)`)
+	// nix's own error, at the start of its lines (nom puts a border before
+	// those of the copy in its summary): a builder's log lines carry a prefix.
+	// got is an SRI hash and nothing else, as it is written into Nix source.
+	mismatchError = regexp.MustCompile(`(?m)^(?:┃)?[ \t]*error: hash mismatch in fixed-output derivation '/nix/store/[a-z0-9]+-([A-Za-z0-9+._?=-]+)\.drv':[ \t]*\r?\n` +
+		`(?:┃)?[ \t]*specified:[ \t]*(\S+)[ \t]*\r?\n` +
+		`(?:┃)?[ \t]*got:[ \t]*(sha256-[A-Za-z0-9+/]{43}=|sha512-[A-Za-z0-9+/]{86}==|sha1-[A-Za-z0-9+/]{27}=)[ \t\r]*$`)
+	hashMarker = regexp.MustCompile(`#\s*piste:\s*hash-for\s+([A-Za-z0-9+._?=-]+)`)
 	// A quoted hash as nix writes or reads one (SRI, algo:…, base32 or hex),
 	// or an empty string waiting for one.
 	quotedHash = regexp.MustCompile(`"((sha(1|256|512)[-:][A-Za-z0-9+/=]+)|[0-9a-df-np-sv-z]{52}|[0-9a-f]{64}|)"`)

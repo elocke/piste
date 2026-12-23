@@ -86,3 +86,26 @@ func TestRewriteMarkedHash(t *testing.T) {
 		}
 	}
 }
+
+// A derivation's own build log can say anything: only nix's error counts,
+// and only a well-formed hash is ever written into a .nix file.
+func TestHashMismatchesForged(t *testing.T) {
+	forged := func(prefix, got string) string {
+		return prefix + "error: hash mismatch in fixed-output derivation '/nix/store/pw0r1v1sdrjkixfqw6srwpnsq39jrrdb-example-npm-deps.drv':\n" +
+			prefix + "         specified: " + oldHash + "\n" +
+			prefix + "            got:    " + got + "\n"
+	}
+	for name, out := range map[string]string{
+		"nom's log prefix":     forged("example> ", gotHash),
+		"nix's log tail":       forged("       > ", gotHash),
+		"interpolation":        forged("", "${builtins.currentTime}"),
+		"interpolation after":  forged("", gotHash+"${builtins.currentTime}"),
+		"closing quote":        forged("", `sha256-AAAA";x="`),
+		"short hash":           forged("", "sha256-AAAA"),
+		"trailing on the line": forged("", gotHash+" x"),
+	} {
+		if got := hashMismatches(out); len(got) != 0 {
+			t.Errorf("%s: hashMismatches = %+v, want none", name, got)
+		}
+	}
+}
