@@ -496,7 +496,7 @@ func TestPkgsStepsOrder(t *testing.T) {
 		}
 		got = append(got, s.name+":"+strings.Join(only, ","))
 	}
-	want := []string{"release:nix", "inputs:nix", "agents:agents", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
+	want := []string{"release:nix", "inputs:nix", "follow:nix", "agents:agents", "build:nix", "switch:nix", "pnpm:pnpm", "brew:brew", "steps:steps"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
 	}

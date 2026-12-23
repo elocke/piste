@@ -219,6 +219,9 @@ first that fails, except the agent pins:
    you so, and `piste update` moves them.
 2. Updates the inputs your overlay declares, such as a team layer or
    `nixpkgs-fresh` ([Newer than the engine](customising.md#newer-than-the-engine-fresh)).
+   An input you [mark to follow releases](customising.md#an-input-that-follows-releases)
+   moves to its newest release; one that can't is named, and the run goes on and
+   exits with an error.
 3. Moves your overlay's [agent pins](agents-and-mcp.md#in-piste-pkgs-update), if
    it has an `agents/agents.lock`, and lists what waits for your OK. If it
    fails, it says so, the run goes on, and it exits with an error.

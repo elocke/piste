@@ -2,8 +2,9 @@ package cli
 
 // piste pkgs update: this machine's packages up to date, within what its
 // overlay owns. In order: the checkout to the newest engine release and this
-// overlay's pin to it, the overlay's inputs, its agent pins (pkgsagents.go),
-// a build with the version diff,
+// overlay's pin to it, the overlay's inputs (one marked to follow releases to
+// its newest tag, followinputs.go), its agent pins (pkgsagents.go), a build
+// with the version diff,
 // the switch (runSwitch, every check piste switch makes), then the declared
 // pnpm globals, on a Mac the declared Homebrew apps, and the after-switch
 // steps the overlay declares (piste.updateSteps).
@@ -86,7 +87,8 @@ func newPkgsUpdate(a *App) *cobra.Command {
 		Long: "Bring this machine's packages up to date, within what its overlay owns:\n\n" +
 			"  1. the checkout to the newest piste release (a checkout on a branch pulls it),\n" +
 			"     and this overlay's engine pin to that release;\n" +
-			"  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;\n" +
+			"  2. the overlay's inputs (nix flake update), nixpkgs-fresh included,\n" +
+			"     and those marked to follow releases to their source's newest stable tag;\n" +
 			"  3. the overlay's agent pins, if it has an agents/agents.lock: text skills\n" +
 			"     move, newer pins of what runs code are listed with the command that moves\n" +
 			"     them (piste agents update), and held pins stay;\n" +
@@ -99,10 +101,11 @@ func newPkgsUpdate(a *App) *cobra.Command {
 			"Nothing on this machine changes before the switch: after a failed build, a no or\n" +
 			"--no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,\n" +
 			"agents/) have moved, the overlay's for you to commit once they work. Other\n" +
-			"overlays keep their engine pins (piste update moves them). Agent pins, a pnpm or\n" +
-			"Homebrew upgrade or a step that fails is named, the run goes on, and it exits 1.\n" +
-			"--only agents moves the pins alone; --only pnpm, brew or steps runs against what\n" +
-			"is switched now, with no build. --dry-run runs the steps' checks.",
+			"overlays keep their engine pins (piste update moves them). A marked input that\n" +
+			"can't move, agent pins, a pnpm or Homebrew upgrade or a step that fails is\n" +
+			"named, the run goes on, and it exits 1. --only agents moves the pins alone;\n" +
+			"--only pnpm, brew or steps runs against what is switched now, with no build.\n" +
+			"--dry-run runs the steps' checks.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return a.pkgsUpdate(o)
@@ -146,6 +149,7 @@ func pkgsSteps() []pkgsStep {
 	return []pkgsStep{
 		{name: "release", picked: nix, run: (*updateRun).release, would: (*updateRun).release},
 		{name: "inputs", picked: nix, run: (*updateRun).inputs, would: (*updateRun).inputs},
+		{name: "follow", picked: nix, run: (*updateRun).follow, would: (*updateRun).followWould},
 		{name: "agents", picked: agents, run: (*updateRun).agents, would: (*updateRun).agents},
 		{name: "build", picked: nix, run: (*updateRun).build},
 		{name: "switch", picked: nix, run: (*updateRun).switchNow},

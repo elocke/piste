@@ -601,7 +601,8 @@ Bring this machine's packages up to date, within what its overlay owns:
 
   1. the checkout to the newest piste release (a checkout on a branch pulls it),
      and this overlay's engine pin to that release;
-  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;
+  2. the overlay's inputs (nix flake update), nixpkgs-fresh included,
+     and those marked to follow releases to their source's newest stable tag;
   3. the overlay's agent pins, if it has an agents/agents.lock: text skills
      move, newer pins of what runs code are listed with the command that moves
      them (piste agents update), and held pins stay;
@@ -615,10 +616,11 @@ Bring this machine's packages up to date, within what its overlay owns:
 Nothing on this machine changes before the switch: after a failed build, a no or
 --no-switch, only the checkout and the overlay's files (flake.nix, flake.lock,
 agents/) have moved, the overlay's for you to commit once they work. Other
-overlays keep their engine pins (piste update moves them). Agent pins, a pnpm or
-Homebrew upgrade or a step that fails is named, the run goes on, and it exits 1.
---only agents moves the pins alone; --only pnpm, brew or steps runs against what
-is switched now, with no build. --dry-run runs the steps' checks.
+overlays keep their engine pins (piste update moves them). A marked input that
+can't move, agent pins, a pnpm or Homebrew upgrade or a step that fails is
+named, the run goes on, and it exits 1. --only agents moves the pins alone;
+--only pnpm, brew or steps runs against what is switched now, with no build.
+--dry-run runs the steps' checks.
 ```
 
 Flags:
