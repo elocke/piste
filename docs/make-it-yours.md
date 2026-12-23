@@ -219,7 +219,9 @@ first that fails:
    you so, and `piste update` moves them.
 2. Updates the inputs your overlay declares, such as a team layer or
    `nixpkgs-fresh` ([Newer than the engine](customising.md#newer-than-the-engine-fresh)).
-3. Builds the machine and shows which versions change.
+3. Builds the machine and shows which versions change. A hash you
+   [mark for it](customising.md#a-hash-piste-re-derives) is re-derived if it no
+   longer matches.
 4. Asks before it switches, with all of `piste switch`'s checks.
 5. Only after a successful switch, upgrades your pnpm globals
    ([pnpm globals](customising.md#pnpm-globals)) and the Homebrew apps on a Mac.
