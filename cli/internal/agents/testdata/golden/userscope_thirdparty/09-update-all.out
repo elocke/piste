@@ -12,6 +12,7 @@ needs your OK (these run code, so only their name moves them):
     https://www.npmjs.com/package/githits/v/0.7.0
     $ piste agents update --base base/agents.base.toml githits
   codex.plugin github@openai-curated (0.0.1, newest 0.1.0)
+    no link to what changed
     $ piste agents update --base base/agents.base.toml github@openai-curated
 
 not checked:
