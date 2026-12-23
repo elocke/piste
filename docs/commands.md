@@ -601,7 +601,8 @@ Bring this machine's packages up to date, within what its overlay owns:
 
   1. the checkout to the newest piste release (a checkout on a branch pulls it),
      and this overlay's engine pin to that release;
-  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;
+  2. the overlay's inputs (nix flake update), nixpkgs-fresh included,
+     and those marked to follow releases to their source's newest stable tag;
   3. a build, with the version changes against the current generation (nh's
      dry switch; without nh, a plain build);
   4. the switch, once you say yes, with every check piste switch makes;
@@ -612,9 +613,10 @@ Bring this machine's packages up to date, within what its overlay owns:
 Nothing on this machine changes before the switch: after a failed build, a no or
 --no-switch, only the checkout and the overlay's flake.nix and flake.lock have
 moved, the overlay's for you to commit once they work. Other overlays keep their
-engine pins (piste update moves them). A pnpm or Homebrew upgrade or a step that
-fails is named, the run goes on, and it exits 1. --only pnpm, brew or steps runs
-against what is switched now, with no build. --dry-run runs the steps' checks.
+engine pins (piste update moves them). A marked input that can't move, a
+pnpm or Homebrew upgrade or a step that fails is named, the run goes on, and it
+exits 1. --only pnpm, brew or steps runs against what is switched now, with no
+build. --dry-run runs the steps' checks.
 ```
 
 Flags:

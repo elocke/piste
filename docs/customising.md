@@ -125,6 +125,38 @@ and when the engine itself provides the package. The engine provides
 `claude-code`, `codex` and `antigravity-cli`, and they move with piste releases;
 take them out of `fresh`.
 
+### An input that follows releases
+
+An input whose url names a tag stays on that tag: `nix flake update` never
+moves it to a newer one. To have it follow its source's releases, mark the line
+that holds the url in your overlay's `flake.nix`:
+
+```nix
+inputs.example.url = "github:example/example/v1.2.0"; # piste: follow-releases
+```
+
+`piste pkgs update` then lists the source's tags (`git ls-remote`), moves the
+url to the newest one, locks that input, and says so. Commit `flake.nix` with
+your `flake.lock`. `piste pkgs` lists the marked inputs that are behind, and
+`piste pkgs update --dry-run` says what would move; neither changes anything.
+
+- The newest tag is the highest version with the same prefix as the one you are
+  on: `v1.2.0` moves to `v2.0.0`, and `tool-v1.2` only to another `tool-v…`.
+  Pre-releases are skipped.
+- The url is `github:<owner>/<repo>/<tag>` or
+  `git+<url>?ref=refs/tags/<tag>`, written as `inputs.example.url = "…"`,
+  `example.url = "…"` inside `inputs`, or `url = "…"` in the input's own block.
+  The marker goes at the end of that same line.
+- Tags are listed without asking for a password. For a private repository, use
+  a `git+ssh://` url with a key your SSH agent holds.
+- A marked input that can't move (its source doesn't answer, nix can't lock
+  the new tag, or its url names a branch or a commit) is named and stays where
+  it is. The rest of the update goes on, and the command exits with an error.
+- Don't mark the `piste` input: its pin already moves with the checkout.
+
+A new major release can need a change in your overlay, so leave an input
+unmarked if you want to choose when it moves.
+
 ### A hash piste re-derives
 
 Some derivations pin what they download by a hash, such as the npm packages of
