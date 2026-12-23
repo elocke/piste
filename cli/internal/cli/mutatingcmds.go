@@ -797,19 +797,103 @@ func (a *App) updateOverlayPin(root, name, newest string, dryRun bool) (changed,
 // --- update-overlays --------------------------------------------------------------------------
 
 var (
-	overlayMeta = regexp.MustCompile(`#\s*@overlay-update\s+(github|herdr):(\S+)`)
+	overlayMeta = regexp.MustCompile(`#\s*@overlay-update\s+(github|herdr|manifest):(\S+)`)
 	versionRe   = regexp.MustCompile(`version\s*=\s*"([^"]+)"`)
 	assetRe     = regexp.MustCompile(`asset\s*=\s*"([^"]+)"`)
 )
 
 // overlayPkg: a pkgs/overlays file the updater keeps current. source is where
-// releases are read: github (owner/repo, GitHub's latest release) or herdr
-// (app|core, herdr's feed at releases.herdr.dev/<kind>/latest.json).
+// releases are read: github (owner/repo, GitHub's latest release), herdr
+// (app|core, herdr's feed at releases.herdr.dev/<kind>/latest.json), or
+// manifest (a name in manifestSources: one manifest per platform).
 type overlayPkg struct{ file, source, repo, version string }
 
 // herdrReleases is herdr's release feed: a version and, per target, the
 // download and its sha256 (the hash fetchurl checks, so nothing is prefetched).
 const herdrReleases = "https://releases.herdr.dev"
+
+// manifestSources: the feeds behind @overlay-update manifest:<name>. base holds
+// <platform>.json, one per platform, each {version, url, sha512}; systems maps
+// the Nix systems in the file's platformMap to their manifest's platform.
+var manifestSources = map[string]struct {
+	base    string
+	systems map[string]string
+}{
+	"antigravity-cli": {
+		base: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests",
+		systems: map[string]string{
+			"aarch64-darwin": "darwin_arm64",
+			"x86_64-darwin":  "darwin_amd64",
+			"x86_64-linux":   "linux_amd64",
+			"aarch64-linux":  "linux_arm64",
+		},
+	},
+}
+
+type manifest struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA512  string `json:"sha512"`
+}
+
+func (a *App) fetchManifest(url string) (manifest, bool) {
+	res, err := a.runner().Run(context.Background(), execx.Cmd{Argv: []string{"curl", "-fsSL", url}})
+	if err != nil {
+		return manifest{}, false
+	}
+	var m manifest
+	if json.Unmarshal(res.Stdout, &m) != nil || m.Version == "" || m.URL == "" || m.SHA512 == "" {
+		return manifest{}, false
+	}
+	return m, true
+}
+
+// updateManifest rewrites version, and each platform's url and sha512, in the
+// file's platformMap. Every manifest is read before anything is written, so a
+// failed platform leaves the file as it was.
+func (a *App) updateManifest(pkg overlayPkg, name string, dryRun bool) [4]string {
+	src, ok := manifestSources[pkg.repo]
+	if !ok {
+		return [4]string{name, pkg.version, "?", "unknown manifest: " + pkg.repo}
+	}
+	var systems []string
+	for sys := range src.systems {
+		systems = append(systems, sys)
+	}
+	sort.Strings(systems)
+	got := map[string]manifest{}
+	latest := ""
+	for _, sys := range systems {
+		m, ok := a.fetchManifest(src.base + "/" + src.systems[sys] + ".json")
+		if !ok {
+			return [4]string{name, pkg.version, "?", "error: " + sys}
+		}
+		if latest != "" && m.Version != latest {
+			return [4]string{name, pkg.version, "?", "error: versions differ across platforms"}
+		}
+		latest = m.Version
+		got[sys] = m
+	}
+	if latest == pkg.version {
+		return [4]string{name, pkg.version, latest, "up-to-date"}
+	}
+	if dryRun {
+		return [4]string{name, pkg.version, latest, "update available"}
+	}
+	b, _ := os.ReadFile(pkg.file)
+	content := string(b)
+	content = regexp.MustCompile(`(version\s*=\s*)"[^"]+"`).ReplaceAllString(content, `${1}"`+latest+`"`)
+	for _, sys := range systems {
+		re := regexp.MustCompile(`("` + regexp.QuoteMeta(sys) + `" = \{\s*\n\s*url = )"[^"]*";(\s*\n\s*sha512 = )"[^"]*"`)
+		if !re.MatchString(content) {
+			return [4]string{name, pkg.version, latest, "missing platform: " + sys}
+		}
+		m := got[sys]
+		content = re.ReplaceAllString(content, `${1}"`+m.URL+`";${2}"`+m.SHA512+`"`)
+	}
+	os.WriteFile(pkg.file, []byte(content), 0o644)
+	return [4]string{name, pkg.version, latest, "updated"}
+}
 
 func (a *App) latestHerdr(kind string) (string, []map[string]string, bool) {
 	res, err := a.runner().Run(context.Background(), execx.Cmd{Argv: []string{"curl", "-fsSL", herdrReleases + "/" + kind + "/latest.json"}})
@@ -861,6 +945,9 @@ func (a *App) prefetch(url string) (string, bool) {
 
 func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 	name := strings.TrimSuffix(filepath.Base(pkg.file), ".nix")
+	if pkg.source == "manifest" {
+		return a.updateManifest(pkg, name, dryRun)
+	}
 	latest, assets, ok := a.latestRelease(pkg.repo)
 	if pkg.source == "herdr" {
 		latest, assets, ok = a.latestHerdr(pkg.repo)
