@@ -170,8 +170,10 @@ npmDepsHash = "sha256-…"; # piste: hash-for example-npm-deps
 
 When `piste pkgs update`'s build fails with a hash mismatch for that
 derivation, it writes the hash nix got into the line, says so, and builds once
-more. A second failure is reported as usual. Commit the changed file with your
-`flake.lock`.
+more. A second failure is reported as usual; if an input or an agent pin moved
+in the same run, they are
+[rolled back](make-it-yours.md#when-the-build-fails-after-a-move), the new hash
+with them. Commit the changed file with your `flake.lock`.
 
 - The name is the one in nix's error, without the store hash and `.drv`:
   `…-example-1.2.3-npm-deps.drv` is `example-1.2.3-npm-deps`. Leave the version

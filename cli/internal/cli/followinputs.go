@@ -94,6 +94,7 @@ func (r *updateRun) follow() error {
 			continue
 		}
 		text = []byte(moved)
+		r.moves = append(r.moves, fmt.Sprintf("input %s %s → %s", in.input, in.tag, in.newest))
 		a.success(fmt.Sprintf("✓ overlays/%s: %s %s → %s", r.name, in.input, in.tag, in.newest))
 	}
 	return stepOK(ok)

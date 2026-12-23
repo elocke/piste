@@ -612,3 +612,59 @@ func TestBuildWithFixes(t *testing.T) {
 		t.Errorf("a failing fix: err = %v, want %v", err, broke)
 	}
 }
+
+// Rolling back restores what each file kept after the inputs step held then:
+// that step's own move stays, and a later step's is undone.
+func TestUpdateRunRollback(t *testing.T) {
+	dir := t.TempDir()
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string) string {
+		b, err := os.ReadFile(path(name))
+		if err != nil {
+			return "(none)"
+		}
+		return string(b)
+	}
+	write("lock", "before")
+	write("removed", "x")
+	write("same", "x")
+	r := &updateRun{}
+	r.keep(path("lock"))
+	write("lock", "inputs")
+	r.inputsDone()
+	if got := pathsOf(changedFiles(r.since)); len(got) != 0 {
+		t.Errorf("with no later move: changed = %q", got)
+	}
+
+	r.keep(path("lock"), path("removed"), path("same"), path("created"))
+	write("lock", "follow")
+	write("created", "x")
+	if err := os.Remove(path("removed")); err != nil {
+		t.Fatal(err)
+	}
+	// A second keep doesn't replace what the first found.
+	r.keep(path("lock"))
+	write("lock", "fix")
+	want := []string{path("lock"), path("removed"), path("created")}
+	if got := pathsOf(changedFiles(r.since)); !reflect.DeepEqual(got, want) {
+		t.Errorf("changed = %q, want %q", got, want)
+	}
+	if err := r.restoreSinceInputs(); err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string]string{"lock": "inputs", "removed": "x", "same": "x", "created": "(none)"} {
+		if got := read(name); got != held {
+			t.Errorf("%s = %q, want %q", name, got, held)
+		}
+	}
+	// The commit hint still sees the inputs step's move, against before the run.
+	if got, want := r.moved(), []string{path("lock")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("moved = %q, want %q", got, want)
+	}
+}

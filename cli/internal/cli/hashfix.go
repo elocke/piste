@@ -169,6 +169,7 @@ func (r *updateRun) rederiveHashes() (bool, error) {
 				return changed, err
 			}
 			a.info(fmt.Sprintf("Re-derived the hash of %s in %s: %s → %s", m.drv, where, m.specified, m.got))
+			r.rehashed = append(r.rehashed, fmt.Sprintf("hash of %s in %s: %s → %s", m.drv, where, m.specified, m.got))
 			changed = true
 		}
 	}

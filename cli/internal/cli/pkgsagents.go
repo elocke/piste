@@ -101,6 +101,9 @@ func (r *updateRun) agents() error {
 			return failed(err)
 		}
 		moved = "moved"
+		for _, c := range plan.Changes {
+			r.moves = append(r.moves, "agent pin "+c.String())
+		}
 	}
 	a.sayAgentPlan(plan, moved)
 	return stepOK(len(plan.Unreached) == 0)
