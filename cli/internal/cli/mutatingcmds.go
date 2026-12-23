@@ -1140,6 +1140,15 @@ func (a *App) updateOverlays(p platform.Platform, dryRun bool) error {
 	var rows [][]string
 	updated, rejected := 0, false
 	for _, pk := range pkgs {
+		// One version per file is all the updater knows: with several it would
+		// write the first package's into each.
+		b, _ := os.ReadFile(pk.file)
+		if n := len(versionRe.FindAll(b, -1)); n > 1 {
+			file := filepath.Base(pk.file)
+			a.info(fmt.Sprintf("%s: %d version lines; per-entry updates aren't supported, skipped", file, n))
+			rows = append(rows, []string{strings.TrimSuffix(file, ".nix"), pk.version, "?", "skipped"})
+			continue
+		}
 		a.info(fmt.Sprintf("Checking %s...", pk.repo))
 		r := a.updateOverlay(pk, dryRun)
 		if r[3] == "updated" {
