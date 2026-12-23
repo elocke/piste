@@ -163,25 +163,27 @@ func pkgsSteps() []pkgsStep {
 }
 
 // buildFix is what a failed build may be retried after: it reports whether it
-// changed something worth building again.
+// changed something worth building again. It is called again when that build
+// fails too, so it must run out of things to change.
 type buildFix func(*updateRun) (changed bool, err error)
 
 // pkgsBuildFixes are the build step's fixes, tried in order.
 func pkgsBuildFixes() []buildFix { return []buildFix{(*updateRun).rederiveHashes} }
 
-// buildWith runs build and, while it fails, the next fix: after one that
-// changed something it builds again. The exit code is the last build's.
+// buildWith runs build and, while it fails, the fixes in order: each builds
+// again after every change it makes, until it has none left. The exit code is
+// the last build's.
 func (r *updateRun) buildWith(fixes []buildFix, build func() (int, error)) (int, error) {
 	rc, err := build()
 	for _, fix := range fixes {
-		if err != nil || rc == 0 {
-			break
-		}
-		changed, ferr := fix(r)
-		if ferr != nil {
-			return rc, ferr
-		}
-		if changed {
+		for err == nil && rc != 0 {
+			changed, ferr := fix(r)
+			if ferr != nil {
+				return rc, ferr
+			}
+			if !changed {
+				break
+			}
 			rc, err = build()
 		}
 	}
@@ -213,6 +215,10 @@ type updateRun struct {
 	// went on (nil: nothing).
 	moves, rehashed []string
 	rolledBack      func()
+
+	// rewritten are the marked lines ("file:line") the build fix wrote: each
+	// once, so the builds it asks for end.
+	rewritten []string
 }
 
 // keptFile is one file as the run first found it.
@@ -247,7 +253,7 @@ func (r *updateRun) commitFiles(moved []string) string {
 		names = []string{"flake.nix", "flake.lock"}
 	}
 	for _, path := range moved {
-		rel, err := filepath.Rel(r.p.FlakeDir, path)
+		rel, err := filepath.Rel(r.overlayDir(), path)
 		if err == nil && !slices.Contains(names, rel) {
 			names = append(names, rel)
 		}
@@ -348,6 +354,11 @@ func (r *updateRun) overlay() error {
 	return nil
 }
 
+// overlayDir is the directory of the overlay this run updates. Every path a
+// step keeps is under it, so one file has one name: r.root is resolved, and
+// r.p.FlakeDir may go through a symlink (PISTE_FLAKE).
+func (r *updateRun) overlayDir() string { return filepath.Join(r.root, "overlays", r.name) }
+
 // release moves the checkout to the newest release. A git refusal stops
 // before any overlay is touched.
 func (r *updateRun) release() error {
@@ -366,7 +377,7 @@ func (r *updateRun) release() error {
 func (r *updateRun) inputs() error {
 	a := r.a
 	label := "overlays/" + r.name
-	dir := filepath.Join(r.mv.Root, "overlays", r.name)
+	dir := r.overlayDir()
 	r.keep(filepath.Join(dir, "flake.nix"), filepath.Join(dir, "flake.lock"))
 	if _, ok := a.updateOverlayPin(r.mv.Root, r.name, r.mv.Newest, r.o.dryRun); !ok {
 		a.errorf(fmt.Sprintf("Fix %s above, then run piste pkgs update again.", label))
@@ -407,7 +418,7 @@ func (r *updateRun) build() error {
 	// Capturing pipes the build's output, which changes how nix draws its
 	// progress: only an overlay with a marked hash pays that.
 	build := func() (int, error) { return a.pass(argv, "") }
-	if len(markedLines(p.FlakeDir)) > 0 {
+	if len(markedLines(r.overlayDir())) > 0 {
 		build = func() (int, error) {
 			r.built.Reset()
 			return a.passTo(argv, "", &r.built)

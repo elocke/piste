@@ -125,12 +125,14 @@ func (s *syncBuffer) String() string { return s.b.String() }
 
 // rederiveHashes is the build fix: for each mismatch of the last build that
 // a line of the overlay is marked for, it writes the hash nix got into it.
+// nix can stop at the first mismatch, so it is called after each build that
+// fails; a line it wrote already is left, so it writes at most each line once.
 func (r *updateRun) rederiveHashes() (bool, error) {
 	a := r.a
 	changed := false
 	for _, m := range hashMismatches(r.built.String()) {
 		var lines []markedLine
-		for _, l := range markedLines(r.p.FlakeDir) {
+		for _, l := range markedLines(r.overlayDir()) {
 			if markerMatches(l.name, m.drv) {
 				lines = append(lines, l)
 			}
@@ -144,7 +146,7 @@ func (r *updateRun) rederiveHashes() (bool, error) {
 			}
 		}
 		for _, l := range lines {
-			rel, err := filepath.Rel(r.p.FlakeDir, l.path)
+			rel, err := filepath.Rel(r.overlayDir(), l.path)
 			if err != nil {
 				return changed, err
 			}
@@ -154,7 +156,7 @@ func (r *updateRun) rederiveHashes() (bool, error) {
 				a.warn(fmt.Sprintf("%s is marked for %s but doesn't hold one quoted hash: not rewritten.", where, m.drv))
 				continue
 			}
-			if text == l.text {
+			if text == l.text || slices.Contains(r.rewritten, where) {
 				continue
 			}
 			b, err := os.ReadFile(l.path)
@@ -169,6 +171,7 @@ func (r *updateRun) rederiveHashes() (bool, error) {
 				return changed, err
 			}
 			a.info(fmt.Sprintf("Re-derived the hash of %s in %s: %s → %s", m.drv, where, m.specified, m.got))
+			r.rewritten = append(r.rewritten, where)
 			r.rehashed = append(r.rehashed, fmt.Sprintf("hash of %s in %s: %s → %s", m.drv, where, m.specified, m.got))
 			changed = true
 		}

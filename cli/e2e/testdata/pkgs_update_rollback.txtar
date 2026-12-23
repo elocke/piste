@@ -3,8 +3,9 @@
 # inputs step left, the build runs once more, and what was rolled back is
 # named. git is real (local bare repos, insteadOf for GitHub); nix, nh,
 # home-manager and the profile's tools are fakes. nh fails while $NH_FAILS
-# says so: "moves" while a moved version is in the overlay, "always", or not
-# at all. With NH_HASH set the moved input also changes the marked hash.
+# says so: "moves" while a moved version is in the overlay, "follow" while the
+# moved input is, "always", or not at all. The marked hash is stale once the example input moved
+# (NH_HASH=moved) or after the plain input update already (NH_HASH=inputs).
 [!linux] skip 'a Linux home'
 [!exec:git] skip
 env USER=jane
@@ -56,7 +57,7 @@ stdout '^2$'
 # A hash re-derived for a moved version goes back with it.
 exec sh $WORK/reset.sh
 env NH_FAILS=moves
-env NH_HASH=1
+env NH_HASH=moved
 ! exec piste pkgs update --no-switch
 stdout '^Re-derived the hash of example-npm-deps '
 stdout '^  hash of example-npm-deps in overlays/mine/pkgs/example\.nix:2: sha256-A{43}= → sha256-B{43}=$'
@@ -65,7 +66,83 @@ cmp pkgs/example.nix $WORK/example.nix
 cmp flake.nix $WORK/inputs.flake.nix
 exec grep -c '^nh ' $WORK/calls
 stdout '^3$'
+
+# A hash the plain input update made stale goes back with the moves, and the
+# build without them re-derives it: it isn't among what stayed rolled back.
+exec sh $WORK/reset.sh
+env NH_FAILS=moves
+env NH_HASH=inputs
+! exec piste pkgs update --yes
+stdout '(?s)Re-derived the hash.*rolling back.*Re-derived the hash.*Built without them.*Switch complete!'
+stdout '(?s)Switch complete!.*\nRolled back, as the build failed[^\n]*\n  input example v1\.0\.0 → v2\.0\.0\n  agent pin [^\n]*\nCommit overlays/mine.s flake\.nix, flake\.lock and pkgs/example\.nix once it works\.\n$'
+cmp pkgs/example.nix $WORK/example.rewritten.nix
+cmp flake.nix $WORK/inputs.flake.nix
+cmp agents/agents.lock $WORK/before.lock
+exec grep -c '^nh ' $WORK/calls
+stdout '^4$'
 env NH_HASH=
+
+# A checkout reached through a symlink (PISTE_FLAKE isn't resolved, the
+# checkout's own path is): the same files, however they are named.
+# flake.nix, which both the follow step and the hash fix write, goes back, and
+# the hint names the overlay's own paths.
+exec sh $WORK/reset.sh
+symlink $WORK/link -> $WORK/home/piste
+cp $WORK/hash.flake.nix flake.nix
+cd $WORK/home
+env PISTE_FLAKE=$WORK/link/overlays/mine
+env NH_FAILS=moves
+env NH_HASH=moved
+! exec piste pkgs update --no-switch
+stdout '^Re-derived the hash of example-npm-deps in overlays/mine/flake\.nix:4: '
+stdout 'Built without them'
+stdout '^Commit overlays/mine.s flake\.nix and flake\.lock once it works\.$'
+cd $WORK/home/piste/overlays/mine
+cmp flake.nix $WORK/inputs.hash.flake.nix
+cmp flake.lock $WORK/inputs.flake.lock
+cmp pkgs/example.nix $WORK/example.nix
+cmp agents/agents.toml $WORK/before.toml
+cmp agents/agents.lock $WORK/before.lock
+env NH_HASH=
+env PISTE_FLAKE=
+
+# Lock entries filled in for newly declared skills, and one dropped with its
+# skill, aren't moves: they stay when the build fails, as the build without
+# them would fail on the unlocked skill. The new tag of "tagged" stays in both
+# files; "one", which did move, goes back in both.
+exec sh $WORK/reset.sh
+exec sh -c 'cat $WORK/old.toml >> agents/agents.toml'
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+grep '^name *= "old"$' agents/agents.lock
+exec sh -c 'cat $WORK/before.toml $WORK/new.toml > agents/agents.toml'
+env NH_FAILS=follow
+! exec piste pkgs update --no-switch
+stdout '^  \+ skill plain$'
+stdout '^  \+ skill tagged$'
+stdout '^  - skill old$'
+stdout '(?s)Built without them.*\nRolled back, as the build failed[^\n]*\n  input example v1\.0\.0 → v2\.0\.0\n  agent pin ~ skill one: [^\n]*\nCommit overlays/mine.s flake\.nix, flake\.lock, agents/agents\.toml and agents/agents\.lock once it works\.\n$'
+exec sh -c 'sed ''s/^ref  = "v1/ref  = "v2/'' $WORK/new.toml | cat $WORK/before.toml - > $WORK/kept.toml'
+cmp agents/agents.toml $WORK/kept.toml
+! grep '^name *= "old"$' agents/agents.lock
+grep '^name *= "plain"$' agents/agents.lock
+# The lock is what these declarations lock to: "one" at the commit it had.
+exec sh -c 'commit() { sed -n ''/^name *= "one"$/,/^$/s/^commit *= //p'' $1; }; [ -n "$(commit agents/agents.lock)" ] && [ "$(commit agents/agents.lock)" = "$(commit $WORK/before.lock)" ]'
+cp agents/agents.lock $WORK/kept.lock
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
+cmp agents/agents.lock $WORK/kept.lock
+
+# With nothing but those, there is nothing to roll back.
+exec sh $WORK/reset.sh
+cp $WORK/unmarked.flake.nix flake.nix
+exec sh -c 'sed s/v1/v2/ $WORK/before.toml > agents/agents.toml'
+exec piste agents update --base $WORK/home/piste/agents/agents.base.toml one
+exec sh -c 'cat $WORK/more.toml >> agents/agents.toml'
+env NH_FAILS=always
+! exec piste pkgs update --yes
+stdout '^  \+ skill more$'
+stderr 'Build failed \(exit code 1\): nothing on this machine changed\.'
+! stdout 'olled back|olling back'
+grep '^name *= "more"$' agents/agents.lock
 
 # Nothing moved: one build and the usual failure.
 exec sh $WORK/reset.sh
@@ -95,7 +172,14 @@ exec "$WORK/.shims/nix" "$@"
 #!/bin/sh
 echo "nh $*" >> "$WORK/calls"
 cd "$WORK/home/piste/overlays/mine"
-if [ -n "$NH_HASH" ] && grep -q 'v2\.0\.0' flake.nix && grep -q 'sha256-AAAA' pkgs/example.nix; then
+stale() {
+  case "$NH_HASH" in
+  moved) grep -q 'v2\.0\.0' flake.nix ;;
+  inputs) grep -q 'plain input update' flake.lock ;;
+  *) false ;;
+  esac
+}
+if stale && grep -q 'sha256-AAAA' flake.nix pkgs/example.nix; then
   cat >&2 <<EOF
 error: hash mismatch in fixed-output derivation '/nix/store/pw0r1v1sdrjkixfqw6srwpnsq39jrrdb-example-npm-deps.drv':
          specified: sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -105,6 +189,7 @@ EOF
 fi
 case "$NH_FAILS" in
 always) exit 1 ;;
+follow) ! grep -q 'v2\.0\.0' flake.nix ;;
 moves) ! grep -q 'v2\.0\.0' flake.nix agents/agents.toml ;;
 esac
 -- fakebin/piste-pnpm --
@@ -119,9 +204,37 @@ name   = "one"
 source = "github:example/skills"
 path   = "text/one"
 ref    = "v1.0.0"
+-- old.toml --
+
+[[skill]]
+name = "old"
+source = "github:example/skills"
+path = "text/one"
+-- new.toml --
+
+[[skill]]
+name = "plain"
+source = "github:example/skills"
+path = "text/one"
+
+[[skill]]
+name = "tagged"
+source = "github:example/skills"
+path = "text/one"
+ref  = "v1.0.0"
+-- more.toml --
+
+[[skill]]
+name = "more"
+source = "github:example/skills"
+path = "text/one"
 -- example.nix --
 { fetchNpmDeps }: fetchNpmDeps {
   hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; # piste: hash-for example-npm-deps
+}
+-- example.rewritten.nix --
+{ fetchNpmDeps }: fetchNpmDeps {
+  hash = "sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="; # piste: hash-for example-npm-deps
 }
 -- release.sh --
 set -e
@@ -188,6 +301,20 @@ printf '["jane@testhost"]\n' > replies/nix-eval
 {
   inputs.piste.url = "github:example/piste/v0.1.1";
   inputs.example.url = "github:example/example/v1.0.0"; # piste: follow-releases
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- hash.flake.nix --
+{
+  inputs.piste.url = "github:example/piste/v0.1.0";
+  inputs.example.url = "github:example/example/v1.0.0"; # piste: follow-releases
+  hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; # piste: hash-for example-npm-deps
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- inputs.hash.flake.nix --
+{
+  inputs.piste.url = "github:example/piste/v0.1.1";
+  inputs.example.url = "github:example/example/v1.0.0"; # piste: follow-releases
+  hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="; # piste: hash-for example-npm-deps
   outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
 }
 -- unmarked.flake.nix --
