@@ -39,9 +39,9 @@ var TestNow = time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
 
 // PinMachine fixes what piste would read from the machine (hostname, CPU
 // arch, the profiles a switch moves, its cgroup, the NixOS and container
-// markers, its /etc/nixos, today's date, the clock, the package registries), so goldens hold the
-// same text on every machine, day and sandbox, and no script reads the real
-// profiles or starts a real unit. Call it in a test binary's "piste" entry,
+// markers, its /etc/nixos, today's date, the clock, the package registries),
+// so goldens hold the same text on every machine, day and sandbox, and no
+// script reads the real profiles or starts a real unit. Call it in a test binary's "piste" entry,
 // before cli.Main. The OS is not pinned: Linux and darwin behave
 // differently, which <name>@darwin goldens record.
 //

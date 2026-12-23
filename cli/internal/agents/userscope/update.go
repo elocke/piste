@@ -545,18 +545,6 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 	return nw, nil
 }
 
-func itemsEqual(a, b Item) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if w, ok := b[k]; !ok || !eqv(v, w) {
-			return false
-		}
-	}
-	return true
-}
-
 // Change is a lock entry an update added (+), removed (-) or changed (~).
 type Change struct {
 	Op, Kind, Name string
