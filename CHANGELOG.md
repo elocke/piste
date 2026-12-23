@@ -19,6 +19,7 @@ branch is up to date with `main` when it merges: a cut that brings other
 changes in with it isn't released.
 
 ## Unreleased
+- `piste pkgs update` re-derives a fixed-output hash you mark in your overlay (`# piste: hash-for <derivation name>`): when the build fails with a mismatch for that derivation, it writes the hash nix got into the line and builds once more (docs/customising.md, *A hash piste re-derives*).
 - The Google Antigravity CLI (`agy`) pin moves with the automatic `flake.lock` bump: `piste update-overlays` reads its per-platform manifests, and the bump runs it, so rtk, the zellij plugins, herdr and `agy` update together in the bump's patch release.
 - Claude Code 2.1.355 (claude-code-nix input updated).
 - The engine's `implementer` role gains three prompt additions and the `adversarial-reviewer` one, for Claude Opus 5.6 (per Anthropic's prompting guide): a short plan and progress updates, no needless check-ins (every hard rule stays), and keeping a quote or code block indented under its bullet.

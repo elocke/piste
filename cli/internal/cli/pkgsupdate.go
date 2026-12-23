@@ -145,7 +145,7 @@ func pkgsSteps() []pkgsStep {
 type buildFix func(*updateRun) (changed bool, err error)
 
 // pkgsBuildFixes are the build step's fixes, tried in order.
-func pkgsBuildFixes() []buildFix { return nil }
+func pkgsBuildFixes() []buildFix { return []buildFix{(*updateRun).rederiveHashes} }
 
 // buildWith runs build and, while it fails, the next fix: after one that
 // changed something it builds again. The exit code is the last build's.
@@ -177,6 +177,10 @@ type updateRun struct {
 	p          platform.Platform
 	root, name string
 	mv         checkoutMove
+
+	// built is what the last build printed; kept only while a line of the
+	// overlay is marked for a fix to read it (hashfix.go).
+	built syncBuffer
 
 	// kept is what each file a step may move held before the run.
 	kept []keptFile
@@ -211,6 +215,20 @@ func (r *updateRun) moved() []string {
 		}
 	}
 	return paths
+}
+
+// commitFiles names the overlay's files to commit: its flake.nix and
+// flake.lock, and whichever other file moved.
+func (r *updateRun) commitFiles(moved []string) string {
+	names := []string{"flake.nix", "flake.lock"}
+	for _, path := range moved {
+		rel, err := filepath.Rel(r.p.FlakeDir, path)
+		if err == nil && !slices.Contains(names, rel) {
+			names = append(names, rel)
+		}
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " and " + names[last]
 }
 
 // runSteps runs the steps picked, in order.
@@ -263,8 +281,8 @@ func (a *App) pkgsUpdate(o pkgsUpdateOpts) error {
 	}
 	r := &updateRun{a: a, o: o}
 	defer func() {
-		if len(r.moved()) > 0 {
-			a.info(fmt.Sprintf("Commit overlays/%s's flake.nix and flake.lock once it works.", r.name))
+		if moved := r.moved(); len(moved) > 0 {
+			a.info(fmt.Sprintf("Commit overlays/%s's %s once it works.", r.name, r.commitFiles(moved)))
 		}
 	}()
 	return r.runSteps(pkgsSteps(), picked)
@@ -337,7 +355,16 @@ func (r *updateRun) build() error {
 		a.announceFlake(p, &eo)
 		a.info("Building (nh isn't installed, so no version changes are shown)...")
 	}
-	rc, err := r.buildWith(pkgsBuildFixes(), func() (int, error) { return a.pass(argv, "") })
+	// Capturing pipes the build's output, which changes how nix draws its
+	// progress: only an overlay with a marked hash pays that.
+	build := func() (int, error) { return a.pass(argv, "") }
+	if len(markedLines(p.FlakeDir)) > 0 {
+		build = func() (int, error) {
+			r.built.Reset()
+			return a.passTo(argv, "", &r.built)
+		}
+	}
+	rc, err := r.buildWith(pkgsBuildFixes(), build)
 	if err != nil {
 		return err
 	}

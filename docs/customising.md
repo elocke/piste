@@ -125,6 +125,37 @@ and when the engine itself provides the package. The engine provides
 `claude-code`, `codex` and `antigravity-cli`, and they move with piste releases;
 take them out of `fresh`.
 
+### A hash piste re-derives
+
+Some derivations pin what they download by a hash, such as the npm packages of
+a tool built from source. When an input moves, the download changes, the hash
+no longer matches and the build stops. Mark the line that holds the hash, in any
+`.nix` file of your overlay, with the derivation it belongs to:
+
+```nix
+npmDepsHash = "sha256-…"; # piste: hash-for example-npm-deps
+```
+
+When `piste pkgs update`'s build fails with a hash mismatch for that
+derivation, it writes the hash nix got into the line, says so, and builds once
+more. A second failure is reported as usual. Commit the changed file with your
+`flake.lock`.
+
+- The name is the one in nix's error, without the store hash and `.drv`:
+  `…-example-1.2.3-npm-deps.drv` is `example-1.2.3-npm-deps`. Leave the version
+  out (`example-npm-deps`), and the marker still matches after the next bump.
+- The line holds one quoted hash, or `""` to have it filled in. A line with
+  `lib.fakeHash` or two hashes is named and left alone.
+- With several lines marked for one name (a hash for each system), the one
+  holding the hash the build expected is rewritten.
+- A mismatch that no line names is left as it is, and `--dry-run` builds and
+  rewrites nothing.
+- With a marked line, the build's output goes through piste so it can read the
+  error, so nix may draw its progress more plainly.
+
+The new hash is whatever the download gave, so mark only hashes you would
+update from the error message yourself.
+
 ### pnpm globals
 
 Tools you install with `pnpm add -g`, the way node tools usually are, can be
