@@ -2,7 +2,8 @@ package cli
 
 // piste pkgs update: this machine's packages up to date, within what its
 // overlay owns. In order: the checkout to the newest engine release and this
-// overlay's pin to it, the overlay's inputs, a build with the version diff,
+// overlay's pin to it, the overlay's inputs (one marked to follow releases to
+// its newest tag, followinputs.go), a build with the version diff,
 // the switch (runSwitch, every check piste switch makes), then the declared
 // pnpm globals, on a Mac the declared Homebrew apps, and the after-switch
 // steps the overlay declares (piste.updateSteps).
@@ -83,7 +84,8 @@ func newPkgsUpdate(a *App) *cobra.Command {
 		Long: "Bring this machine's packages up to date, within what its overlay owns:\n\n" +
 			"  1. the checkout to the newest piste release (a checkout on a branch pulls it),\n" +
 			"     and this overlay's engine pin to that release;\n" +
-			"  2. the overlay's inputs (nix flake update), nixpkgs-fresh included;\n" +
+			"  2. the overlay's inputs (nix flake update), nixpkgs-fresh included,\n" +
+			"     and those marked to follow releases to their source's newest stable tag;\n" +
 			"  3. a build, with the version changes against the current generation (nh's\n" +
 			"     dry switch; without nh, a plain build);\n" +
 			"  4. the switch, once you say yes, with every check piste switch makes;\n" +
@@ -93,9 +95,10 @@ func newPkgsUpdate(a *App) *cobra.Command {
 			"Nothing on this machine changes before the switch: after a failed build, a no or\n" +
 			"--no-switch, only the checkout and the overlay's flake.nix and flake.lock have\n" +
 			"moved, the overlay's for you to commit once they work. Other overlays keep their\n" +
-			"engine pins (piste update moves them). A pnpm or Homebrew upgrade or a step that\n" +
-			"fails is named, the run goes on, and it exits 1. --only pnpm, brew or steps runs\n" +
-			"against what is switched now, with no build. --dry-run runs the steps' checks.",
+			"engine pins (piste update moves them). A marked input that can't move, a\n" +
+			"pnpm or Homebrew upgrade or a step that fails is named, the run goes on, and it\n" +
+			"exits 1. --only pnpm, brew or steps runs against what is switched now, with no\n" +
+			"build. --dry-run runs the steps' checks.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return a.pkgsUpdate(o)
@@ -138,6 +141,7 @@ func pkgsSteps() []pkgsStep {
 	return []pkgsStep{
 		{name: "release", picked: nix, run: (*updateRun).release, would: (*updateRun).release},
 		{name: "inputs", picked: nix, run: (*updateRun).inputs, would: (*updateRun).inputs},
+		{name: "follow", picked: nix, run: (*updateRun).follow, would: (*updateRun).followWould},
 		{name: "build", picked: nix, run: (*updateRun).build},
 		{name: "switch", picked: nix, run: (*updateRun).switchNow},
 		{name: "pnpm", picked: pnpm, run: (*updateRun).pnpm, would: (*updateRun).pnpmWould},

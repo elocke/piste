@@ -1,0 +1,189 @@
+# Inputs that follow releases: a url line of the overlay's flake.nix marked
+# "# piste: follow-releases" moves to its source's newest stable tag with the
+# same prefix. git is real, and its own insteadOf stands local bare repos in
+# for the sources; nix, nh and home-manager are shimmed, with a fake nix that
+# can refuse to lock one input.
+[!linux] skip 'a Linux home'
+env USER=jane
+exec sh mkremote.sh
+cd $WORK/home/piste/overlays/mine
+mkdir $WORK/fakebin
+cp $WORK/nix $WORK/fakebin/nix
+chmod 0755 $WORK/fakebin/nix
+env PATH=$WORK/fakebin:$PATH
+
+# piste pkgs: the marked inputs that are behind, and only those.
+exec piste pkgs
+stdout '(?s)^Yours.*\nRelease-following inputs:\n.*\nThe engine'
+stdout '^ *example +v1\.0\.0 → v2\.1\.0'
+stdout '^ *tool +tool-v1\.2 → tool-v1\.10'
+! stdout 'current +v3|plain +v1'
+cmp flake.nix $WORK/mine.flake.nix
+
+# --dry-run: the moves, and nothing written or locked.
+exec piste pkgs update --dry-run
+stdout '^would move example v1\.0\.0 → v2\.1\.0$'
+stdout '^would move tool tool-v1\.2 → tool-v1\.10$'
+! stdout 'would move (current|plain|piste)'
+stdout 'Dry run: nothing changed.'
+! exists $WORK/calls
+cmp flake.nix $WORK/mine.flake.nix
+cmp flake.lock $WORK/mine.flake.lock
+
+# The run: each marked input's tag and nothing else in flake.nix, each one
+# locked after the plain input update and before the build.
+exec piste pkgs update --no-switch
+stdout '^✓ overlays/mine: example v1\.0\.0 → v2\.1\.0$'
+stdout '^✓ overlays/mine: tool tool-v1\.2 → tool-v1\.10$'
+stdout '^✓ overlays/mine: current already v3\.0\.0$'
+stdout 'Commit overlays/mine.s flake.nix and flake.lock once it works.'
+! stderr .
+cmp flake.nix $WORK/moved.flake.nix
+grep '(?s)nix flake update --flake \S+/overlays/mine\nnix flake update example --flake \S+/overlays/mine\nnix flake update tool --flake \S+/overlays/mine\n.*nh home switch --dry ' $WORK/calls
+! grep 'nix flake update (current|plain|piste)' $WORK/calls
+
+# Again: every one is on its newest, so nothing moves or is locked by name.
+rm $WORK/calls
+exec piste pkgs update --no-switch
+stdout '^✓ overlays/mine: example already v2\.1\.0$'
+! stdout 'Commit overlays'
+! grep 'nix flake update [a-z]' $WORK/calls
+cmp flake.nix $WORK/moved.flake.nix
+exec piste pkgs
+stdout '^Release-following inputs: up to date$'
+
+# nix can't lock one of them: it is named and put back, the others move, the
+# build still runs, exit 1.
+exec sh $WORK/reset.sh
+env NIX_STUCK=example
+! exec piste pkgs update --no-switch
+stderr '^overlays/mine: example stays on v1\.0\.0: nix couldn.t lock v2\.1\.0$'
+stdout '^✓ overlays/mine: tool tool-v1\.2 → tool-v1\.10$'
+grep 'github:example/example/v1\.0\.0"' flake.nix
+grep 'refs/tags/tool-v1\.10"' flake.nix
+! grep 'half-written' flake.lock
+grep '^nh home switch --dry ' $WORK/calls
+env NIX_STUCK=
+
+# A source that can't be reached: named, the others move, exit 1. The report
+# names it too, and exits 0.
+exec sh $WORK/reset.sh
+exec mv $WORK/remotes/example/example.git $WORK/remotes/example/gone.git
+exec piste pkgs
+stdout '^Release-following inputs: example: couldn.t list its tags: '
+! stdout 'Release-following inputs: up to date'
+! exec piste pkgs update --dry-run
+stdout '^would move tool '
+! exec piste pkgs update --no-switch
+stdout '^Release-following inputs: example: couldn.t list its tags: '
+stdout '^✓ overlays/mine: tool tool-v1\.2 → tool-v1\.10$'
+grep 'github:example/example/v1\.0\.0"' flake.nix
+grep '^nh home switch --dry ' $WORK/calls
+exec mv $WORK/remotes/example/gone.git $WORK/remotes/example/example.git
+
+# A mark on something that names no version: said, left, exit 1.
+cp $WORK/branch.flake.nix flake.nix
+! exec piste pkgs update --dry-run
+stdout '^Release-following inputs: example: github:example/example/main names no version tag to move from$'
+
+# No mark: nothing about any of this.
+cp $WORK/unmarked.flake.nix flake.nix
+rm $WORK/calls
+exec piste pkgs update --no-switch
+! stdout 'elease-following|example'
+! grep 'nix flake update [a-z]' $WORK/calls
+exec piste pkgs
+! stdout 'elease-following'
+
+-- nix --
+#!/bin/sh
+if [ -n "$NIX_STUCK" ] && [ "$1 $2 $3" = "flake update $NIX_STUCK" ]; then
+  echo half-written > "$WORK/home/piste/overlays/mine/flake.lock"
+  exit 1
+fi
+exec "$WORK/.shims/nix" "$@"
+-- reset.sh --
+cp "$WORK/mine.flake.nix" "$WORK/home/piste/overlays/mine/flake.nix"
+cp "$WORK/mine.flake.lock" "$WORK/home/piste/overlays/mine/flake.lock"
+rm -f "$WORK/calls"
+-- mkremote.sh --
+set -e
+git config --global user.name t
+git config --global user.email t@example.com
+mkdir -p src && cd src
+touch .piste
+printf '{ outputs = _: { }; }\n' > flake.nix
+printf 'overlays/\n' > .gitignore
+git init -q -b main
+git add -A && git commit -q -m one && git tag v0.1.0
+cd ..
+mkdir -p remote && git clone -q --bare src remote/piste.git
+git -c advice.detachedHead=false clone -q --branch v0.1.0 remote/piste.git home/piste
+mkdir -p home/piste/overlays/mine
+sh reset.sh
+# The sources: one repo's tags each.
+git config --global url."file://$WORK/remotes/".insteadOf https://github.com/
+git config --global url."file://$WORK/remotes/other/".insteadOf https://example.com/
+tagged() {
+  repo=$1; shift
+  git clone -q --bare src "remotes/$repo.git"
+  git -C "remotes/$repo.git" tag -d v0.1.0 > /dev/null
+  for t in "$@"; do git -C "remotes/$repo.git" tag "$t"; done
+}
+tagged example/example v1.0.0 v1.9.0 v2.1.0 v2.2.0-rc.1 v3.0.0-beta nightly other-v9.0.0
+tagged example/current v2.0.0 v3.0.0 v3.1.0-rc1
+tagged example/plain v1.0.0 v2.0.0
+tagged other/tool tool-v1.2 tool-v1.10 tool-v2.0.0-rc.1 v9.0.0
+git -C remotes/example/example.git tag -a -m annotated v2.0.0
+mkdir -p replies
+printf '["jane@testhost"]\n' > replies/nix-eval
+-- mine.flake.nix --
+{
+  inputs = {
+    piste.url = "github:example/piste/v0.1.0";
+    nixpkgs.follows = "piste/nixpkgs";
+    example.url   =   "github:example/example/v1.0.0";   # piste: follow-releases (the daemon)
+    current.url = "github:example/current/v3.0.0"; # piste: follow-releases
+    plain.url = "github:example/plain/v1.0.0"; # v1.0.0, by hand
+    # old.url = "github:example/plain/v1.0.0"; # piste: follow-releases
+    tool = {
+      inputs.nixpkgs.follows = "nixpkgs";
+      url = "git+https://example.com/tool.git?ref=refs/tags/tool-v1.2"; # piste: follow-releases
+    };
+  };
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- moved.flake.nix --
+{
+  inputs = {
+    piste.url = "github:example/piste/v0.1.0";
+    nixpkgs.follows = "piste/nixpkgs";
+    example.url   =   "github:example/example/v2.1.0";   # piste: follow-releases (the daemon)
+    current.url = "github:example/current/v3.0.0"; # piste: follow-releases
+    plain.url = "github:example/plain/v1.0.0"; # v1.0.0, by hand
+    # old.url = "github:example/plain/v1.0.0"; # piste: follow-releases
+    tool = {
+      inputs.nixpkgs.follows = "nixpkgs";
+      url = "git+https://example.com/tool.git?ref=refs/tags/tool-v1.10"; # piste: follow-releases
+    };
+  };
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- branch.flake.nix --
+{
+  inputs.piste.url = "github:example/piste/v0.1.0";
+  inputs.example.url = "github:example/example/main"; # piste: follow-releases
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- unmarked.flake.nix --
+{
+  inputs.piste.url = "github:example/piste/v0.1.0";
+  inputs.other.url = "github:example/plain/v1.0.0";
+  outputs = inputs@{ piste, self, ... }: piste.lib.mkFlake { inherit inputs self; };
+}
+-- mine.flake.lock --
+{
+  "nodes": { "root": { "inputs": {} } },
+  "root": "root",
+  "version": 7
+}

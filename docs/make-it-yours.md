@@ -219,6 +219,9 @@ first that fails:
    you so, and `piste update` moves them.
 2. Updates the inputs your overlay declares, such as a team layer or
    `nixpkgs-fresh` ([Newer than the engine](customising.md#newer-than-the-engine-fresh)).
+   An input you [mark to follow releases](customising.md#an-input-that-follows-releases)
+   moves to its newest release; one that can't is named, and the run goes on and
+   exits with an error.
 3. Builds the machine and shows which versions change. A hash you
    [mark for it](customising.md#a-hash-piste-re-derives) is re-derived if it no
    longer matches.
