@@ -298,6 +298,11 @@ Run `piste agents update` inside the overlay:
   and Claude plugins together with their marketplace are not moved by `--all`:
   it lists the newer version of each, a link to what changed, and the command
   that moves it.
+- **A Codex plugin** is listed only for a newer stable version than the locked
+  one, not an older one or a pre-release. A version that isn't `X.Y` or `X.Y.Z`
+  can't be compared, so it is named under `not checked`. Its link is the npm
+  page, or GitHub's page for the version tags of the repo it or its marketplace
+  comes from; without one, the list says `no link to what changed`.
 - **`piste agents update <name>`** moves the items with that name. A
   marketplace's name, or any of its plugins', moves them all. For an npm or
   PyPI package (an MCP server run by `npx` or `uvx`, a tool, a hook's
@@ -324,7 +329,8 @@ reason. A hold on a plugin holds its marketplace and that marketplace's other
 plugins, too. `hold` goes in `agents.toml` only, never in the lock.
 
 `--from-installed` pins plugins and marketplaces to what this machine has. It
-moves them with `--all`, too, since they already run here.
+moves them with `--all`, too, since they already run here: Codex plugins to the
+installed version, whatever it is.
 
 A skill on a branch, or with no `ref`, also stays when its path is gone at the
 newest commit.

@@ -90,3 +90,101 @@ func TestUpdatePlanWriteIsWhole(t *testing.T) {
 		t.Errorf("agents.toml is %q, mode %o; the dir has %s", b, st.Mode().Perm(), names())
 	}
 }
+
+// A skill whose tag moved and whose commit can't be read then is left as it
+// was: agents.toml and the lock name the old ref, and it is reported
+// unreached. The move beside it, in the same agents.toml, stays.
+func TestUpdateUnreachedAfterTagMove(t *testing.T) {
+	const decls = `
+[[skill]]
+name   = "lost"
+source = "github:acme/lost"
+ref    = "v1.0.0"
+
+[[skill]]
+name   = "found"
+source = "github:acme/found"
+ref    = "v1.0.0"
+`
+	for _, c := range []struct{ name, decls, toml string }{
+		{"beside another", decls, "ref    = \"v1.0.0\"\n\n[[skill]]\nname   = \"found\"\nsource = \"github:acme/found\"\nref    = \"v2.0.0\"\n"},
+		{"alone", decls[:strings.Index(decls, "\n[[skill]]\nname   = \"found\"")], ""},
+	} {
+		old := emptyByKind()
+		was := Item{"name": "lost", "source": "github:acme/lost", "path": ".", "ref": "v1.0.0", "commit": c40a, "narHash": "sha256-a"}
+		old["skill"]["lost"] = was
+		z := zoneOf(t, c.decls)
+		mv := newMover(z, old, nil, false)
+		mv.skipUnreachable = true
+		for _, repo := range []string{"lost", "found"} {
+			mv.tags["https://github.com/acme/"+repo+".git"] = map[string]string{"v1.0.0": c40a, "v2.0.0": c40b}
+		}
+		if err := mv.decide(withOwn); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		// The repo stops answering between the tag listing and the lock.
+		delete(mv.tags, "https://github.com/acme/lost.git")
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "nix"), []byte("#!/bin/sh\necho 'got: sha256-b' >&2\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin) // no git
+		nw, err := mv.lock(withOwn, io.Discard, "nix", "claude")
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := nw["skill"]["lost"]; gs(got, "ref") != "v1.0.0" || gs(got, "commit") != c40a {
+			t.Errorf("%s: lock entry %v, want the old one", c.name, got)
+		}
+		var toml string
+		for _, text := range mv.manifests {
+			toml = text
+		}
+		if c.toml == "" && len(mv.manifests) != 0 {
+			t.Errorf("%s: agents.toml would be written:\n%s", c.name, toml)
+		}
+		if c.toml != "" && !strings.HasSuffix(toml, c.toml) {
+			t.Errorf("%s: agents.toml:\n%s\nwant it to end:\n%s", c.name, toml, c.toml)
+		}
+		if u := mv.report.Unreached; len(u) != 1 || u[0].Name != "lost" || u[0].From != "v1.0.0" {
+			t.Errorf("%s: unreached %+v", c.name, u)
+		}
+	}
+}
+
+// --all --from-installed records the Codex plugin versions installed here, an
+// older one or a pre-release included, and asks for nothing. A hold keeps its
+// entry, and so does a plugin that isn't installed here.
+func TestUpdateAllFromInstalledCodex(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(`#!/bin/sh
+echo '{"installed": [
+  {"pluginId": "up@m", "version": "1.1.0"},
+  {"pluginId": "down@m", "version": "0.9.0-rc.1"},
+  {"pluginId": "held@m", "version": "1.1.0"}]}'
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := emptyByKind()
+	decls := ""
+	for _, n := range []string{"up@m", "down@m", "held@m", "away@m"} {
+		old["codex.plugin"][n] = Item{"id": n, "version": "1.0.0", "source": "local"}
+		decls += "\n[[codex.plugin]]\nid = \"" + n + "\"\n"
+		if n == "held@m" {
+			decls += "hold = \"tested with 1.0.0\"\n"
+		}
+	}
+	nw, r, _, err := Update(zoneOf(t, decls), old, nil, true, false, withOwn, io.Discard, "nix", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"up@m": "1.1.0", "down@m": "0.9.0-rc.1", "held@m": "1.0.0", "away@m": "1.0.0"} {
+		if got := gs(nw["codex.plugin"][n], "version"); got != want {
+			t.Errorf("%s: version %s, want %s", n, got, want)
+		}
+	}
+	if len(r.NeedsOK) != 0 || len(r.Held) != 1 {
+		t.Errorf("report %+v", r)
+	}
+}
