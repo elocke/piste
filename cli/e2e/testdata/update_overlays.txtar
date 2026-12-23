@@ -12,7 +12,7 @@ grep 'version = "0.1.6"' pkgs/overlays/71-app.nix
 exec piste update-overlays
 grep 'version = "0.1.7"' pkgs/overlays/71-app.nix
 grep 'hash = "81af774cb0d934bf6c52b334b53270417d0d8f1d057148f97dbc2285568db11a"' pkgs/overlays/71-app.nix
-! grep 'hash = "old' pkgs/overlays/71-app.nix
+! grep 'hash = "0000' pkgs/overlays/71-app.nix
 grep '^curl -fsSL https://releases.herdr.dev/app/latest.json$' $WORK/calls
 ! grep 'nix-prefetch-url' $WORK/calls
 stdout '71-app +0\.1\.6 +0\.1\.7 +updated'
@@ -45,10 +45,11 @@ grep 'version = "0.1.6"' pkgs/overlays/72-gone.nix
 self: super: {
   app = super.stdenvNoCC.mkDerivation {
     version = "0.1.6";
+    url = "https://releases.herdr.dev/app/${version}/${platform.asset}";
     platformMap = {
       "aarch64-darwin" = {
         asset = "herdr-app-macos-aarch64.tar.gz";
-        hash = "old0000000000000000000000000000000000000000000000000000000000000";
+        hash = "0000000000000000000000000000000000000000000000000000000000000000";
       };
     };
   };
