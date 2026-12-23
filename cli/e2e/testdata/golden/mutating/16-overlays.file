@@ -4,8 +4,9 @@ final: prev: {
     pname = "tool";
     version = "2.0.0";
     src = prev.fetchurl {
+      url = "https://dl/${platform.asset}";
       asset = "tool-1.0.0-linux.tar.gz";
-      hash = "0abc123hash";
+      hash = "0ccccccccccccccccccccccccccccccccccccccccccccccccccc";
     };
   };
 }

@@ -813,22 +813,27 @@ type overlayPkg struct{ file, source, repo, version string }
 const herdrReleases = "https://releases.herdr.dev"
 
 // manifestSources: the feeds behind @overlay-update manifest:<name>. base holds
-// <platform>.json, one per platform, each {version, url, sha512}; systems maps
-// the Nix systems in the file's platformMap to their manifest's platform.
+// <platform>.json, one per platform, each {version, url, sha512}; downloads is
+// where every url must point (<downloads><version>-<build>/<dir>/<file>.tar.gz);
+// systems maps the Nix systems in the file's platformMap to their platform.
 var manifestSources = map[string]struct {
-	base    string
-	systems map[string]string
+	base, downloads string
+	systems         map[string]manifestPlatform
 }{
 	"antigravity-cli": {
-		base: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests",
-		systems: map[string]string{
-			"aarch64-darwin": "darwin_arm64",
-			"x86_64-darwin":  "darwin_amd64",
-			"x86_64-linux":   "linux_amd64",
-			"aarch64-linux":  "linux_arm64",
+		base:      "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests",
+		downloads: "https://storage.googleapis.com/antigravity-public/antigravity-cli/",
+		systems: map[string]manifestPlatform{
+			"aarch64-darwin": {"darwin_arm64", "darwin-arm"},
+			"x86_64-darwin":  {"darwin_amd64", "darwin-x64"},
+			"x86_64-linux":   {"linux_amd64", "linux-x64"},
+			"aarch64-linux":  {"linux_arm64", "linux-arm"},
 		},
 	},
 }
+
+// manifestPlatform: a platform's manifest name and its directory in the url.
+type manifestPlatform struct{ name, dir string }
 
 type manifest struct {
 	Version string `json:"version"`
@@ -848,9 +853,66 @@ func (a *App) fetchManifest(url string) (manifest, bool) {
 	return m, true
 }
 
+// What a release says goes into Nix source that CI commits and releases, so
+// every value is checked against the one shape it may have.
+var (
+	releaseVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	manifestSHA512 = regexp.MustCompile(`^[0-9a-f]{128}$`)
+	// assetURL is an overlay's own download url, with its two holes.
+	assetURL = regexp.MustCompile(`\burl\s*=\s*"(https://[^"]*\$\{platform\.asset\}[^"]*)"`)
+	// hashForms: nix base32, hex and SRI sha256.
+	hashForms = []*regexp.Regexp{
+		regexp.MustCompile(`^[0-9a-df-np-sv-z]{52}$`),
+		regexp.MustCompile(`^[0-9a-f]{64}$`),
+		regexp.MustCompile(`^sha256-[A-Za-z0-9+/]{43}=$`),
+	}
+)
+
+// sameHashForm reports whether hash is written the way old, the file's, is.
+func sameHashForm(old, hash string) bool {
+	for _, re := range hashForms {
+		if re.MatchString(old) {
+			return re.MatchString(hash)
+		}
+	}
+	return false
+}
+
+// replaceLiteral replaces each match of re with what with makes of its groups.
+// Unlike a ${1} template, it expands no $ in the values spliced in.
+func replaceLiteral(content string, re *regexp.Regexp, with func(group []string) string) string {
+	return re.ReplaceAllStringFunc(content, func(s string) string { return with(re.FindStringSubmatch(s)) })
+}
+
+// setVersion rewrites every version = "…" in an overlay file.
+func setVersion(content, version string) string {
+	re := regexp.MustCompile(`(version\s*=\s*)"[^"]+"`)
+	return replaceLiteral(content, re, func(g []string) string { return g[1] + `"` + version + `"` })
+}
+
+// badField names the first of m's values that isn't what the feed publishes, ""
+// if none.
+func (m manifest) badField(downloads, dir string) (field, value string) {
+	if !releaseVersion.MatchString(m.Version) {
+		return "version", m.Version
+	}
+	url := `^` + regexp.QuoteMeta(downloads+m.Version) + `-\d+/` + regexp.QuoteMeta(dir) + `/[A-Za-z0-9._-]+\.tar\.gz$`
+	if !regexp.MustCompile(url).MatchString(m.URL) {
+		return "url", m.URL
+	}
+	if !manifestSHA512.MatchString(m.SHA512) {
+		return "sha512", m.SHA512
+	}
+	return "", ""
+}
+
+// refused starts the status of a package whose release was rejected: the
+// command then exits non-zero, so CI commits nothing.
+const refused = "refused: "
+
 // updateManifest rewrites version, and each platform's url and sha512, in the
-// file's platformMap. Every manifest is read before anything is written, so a
-// failed platform leaves the file as it was.
+// file's platformMap. Every manifest is read and checked before anything is
+// written, so a failed platform leaves the file as it was.
 func (a *App) updateManifest(pkg overlayPkg, name string, dryRun bool) [4]string {
 	src, ok := manifestSources[pkg.repo]
 	if !ok {
@@ -864,9 +926,14 @@ func (a *App) updateManifest(pkg overlayPkg, name string, dryRun bool) [4]string
 	got := map[string]manifest{}
 	latest := ""
 	for _, sys := range systems {
-		m, ok := a.fetchManifest(src.base + "/" + src.systems[sys] + ".json")
+		pf := src.systems[sys]
+		m, ok := a.fetchManifest(src.base + "/" + pf.name + ".json")
 		if !ok {
 			return [4]string{name, pkg.version, "?", "error: " + sys}
+		}
+		if field, value := m.badField(src.downloads, pf.dir); field != "" {
+			a.errorf(fmt.Sprintf("%s: %s: refusing the manifest's %s: %q", name, sys, field, value))
+			return [4]string{name, pkg.version, "?", refused + sys + " " + field}
 		}
 		if latest != "" && m.Version != latest {
 			return [4]string{name, pkg.version, "?", "error: versions differ across platforms"}
@@ -882,14 +949,14 @@ func (a *App) updateManifest(pkg overlayPkg, name string, dryRun bool) [4]string
 	}
 	b, _ := os.ReadFile(pkg.file)
 	content := string(b)
-	content = regexp.MustCompile(`(version\s*=\s*)"[^"]+"`).ReplaceAllString(content, `${1}"`+latest+`"`)
+	content = setVersion(content, latest)
 	for _, sys := range systems {
 		re := regexp.MustCompile(`("` + regexp.QuoteMeta(sys) + `" = \{\s*\n\s*url = )"[^"]*";(\s*\n\s*sha512 = )"[^"]*"`)
 		if !re.MatchString(content) {
 			return [4]string{name, pkg.version, latest, "missing platform: " + sys}
 		}
 		m := got[sys]
-		content = re.ReplaceAllString(content, `${1}"`+m.URL+`";${2}"`+m.SHA512+`"`)
+		content = replaceLiteral(content, re, func(g []string) string { return g[1] + `"` + m.URL + `";` + g[2] + `"` + m.SHA512 + `"` })
 	}
 	os.WriteFile(pkg.file, []byte(content), 0o644)
 	return [4]string{name, pkg.version, latest, "updated"}
@@ -930,7 +997,7 @@ func (a *App) latestRelease(repo string) (string, []map[string]string, bool) {
 	if json.Unmarshal(res.Stdout, &d) != nil || d.Tag == "" {
 		return "", nil, false
 	}
-	return strings.TrimLeft(d.Tag, "v"), d.Assets, true
+	return strings.TrimPrefix(d.Tag, "v"), d.Assets, true
 }
 
 func (a *App) prefetch(url string) (string, bool) {
@@ -943,6 +1010,14 @@ func (a *App) prefetch(url string) (string, bool) {
 	return l[len(l)-1], true
 }
 
+// refuseRelease reports a GitHub or herdr value that failed its check.
+func (a *App) refuseRelease(name, current, field, value string) [4]string {
+	a.errorf(fmt.Sprintf("%s: refusing the release's %s: %q", name, field, value))
+	return [4]string{name, current, "?", refused + field}
+}
+
+// updateOverlay rewrites version and each asset's hash. Every value is checked
+// before the file is written, so a refused one leaves it as it was.
 func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 	name := strings.TrimSuffix(filepath.Base(pkg.file), ".nix")
 	if pkg.source == "manifest" {
@@ -955,6 +1030,9 @@ func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 	if !ok {
 		return [4]string{name, pkg.version, "?", "error"}
 	}
+	if !releaseVersion.MatchString(latest) {
+		return a.refuseRelease(name, pkg.version, "version", latest)
+	}
 	if latest == pkg.version {
 		return [4]string{name, pkg.version, latest, "up-to-date"}
 	}
@@ -964,7 +1042,12 @@ func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 	b, _ := os.ReadFile(pkg.file)
 	content := string(b)
 	hashes := map[string]string{}
+	res := map[string]*regexp.Regexp{}
 	var order []string
+	template := ""
+	if t := assetURL.FindStringSubmatch(content); t != nil {
+		template = t[1]
+	}
 	for _, m := range assetRe.FindAllStringSubmatch(content, -1) {
 		an := m[1]
 		na := an
@@ -989,6 +1072,17 @@ func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 		if asset == nil {
 			return [4]string{name, pkg.version, latest, "missing asset: " + na}
 		}
+		// The url must be the file's own, for the new version: nothing else is
+		// downloaded or believed.
+		want := strings.NewReplacer("${version}", latest, "${platform.asset}", asset["name"]).Replace(template)
+		if template == "" || asset["url"] != want {
+			return a.refuseRelease(name, pkg.version, an+" url", asset["url"])
+		}
+		re := regexp.MustCompile(`(asset\s*=\s*"` + regexp.QuoteMeta(an) + `";\s*\n\s*hash\s*=\s*)"([^"]*)"`)
+		old := re.FindStringSubmatch(content)
+		if old == nil {
+			return a.refuseRelease(name, pkg.version, an+" hash", "no hash line in the file")
+		}
 		h := asset["sha256"]
 		if h == "" {
 			a.info(fmt.Sprintf("  Prefetching %s...", na))
@@ -997,15 +1091,17 @@ func (a *App) updateOverlay(pkg overlayPkg, dryRun bool) [4]string {
 				return [4]string{name, pkg.version, latest, "prefetch failed: " + na}
 			}
 		}
+		if !sameHashForm(old[2], h) {
+			return a.refuseRelease(name, pkg.version, an+" hash", h)
+		}
 		if _, seen := hashes[an]; !seen {
 			order = append(order, an)
 		}
-		hashes[an] = h
+		hashes[an], res[an] = h, re
 	}
-	content = regexp.MustCompile(`(version\s*=\s*)"[^"]+"`).ReplaceAllString(content, `${1}"`+latest+`"`)
+	content = setVersion(content, latest)
 	for _, an := range order {
-		re := regexp.MustCompile(`(asset\s*=\s*"` + regexp.QuoteMeta(an) + `";\s*\n\s*hash\s*=\s*)"[^"]+"`)
-		content = re.ReplaceAllString(content, `${1}"`+hashes[an]+`"`)
+		content = replaceLiteral(content, res[an], func(g []string) string { return g[1] + `"` + hashes[an] + `"` })
 	}
 	os.WriteFile(pkg.file, []byte(content), 0o644)
 	return [4]string{name, pkg.version, latest, "updated"}
@@ -1042,18 +1138,31 @@ func (a *App) updateOverlays(p platform.Platform, dryRun bool) error {
 	}
 	fmt.Fprint(a.Stdout, s.Panel("", title))
 	var rows [][]string
-	updated := 0
+	updated, rejected := 0, false
 	for _, pk := range pkgs {
+		// One version per file is all the updater knows: with several it would
+		// write the first package's into each.
+		b, _ := os.ReadFile(pk.file)
+		if n := len(versionRe.FindAll(b, -1)); n > 1 {
+			file := filepath.Base(pk.file)
+			a.info(fmt.Sprintf("%s: %d version lines; per-entry updates aren't supported, skipped", file, n))
+			rows = append(rows, []string{strings.TrimSuffix(file, ".nix"), pk.version, "?", "skipped"})
+			continue
+		}
 		a.info(fmt.Sprintf("Checking %s...", pk.repo))
 		r := a.updateOverlay(pk, dryRun)
 		if r[3] == "updated" {
 			updated++
 		}
+		rejected = rejected || strings.HasPrefix(r[3], refused)
 		rows = append(rows, r[:])
 	}
 	fmt.Fprint(a.Stdout, s.Table([]string{"Package", "Current", "Latest", "Status"}, rows))
 	if updated > 0 {
 		a.success(fmt.Sprintf("Updated %d package(s). Run 'piste build' to test.", updated))
+	}
+	if rejected {
+		return ExitError{1}
 	}
 	return nil
 }

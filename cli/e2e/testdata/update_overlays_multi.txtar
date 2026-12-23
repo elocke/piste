@@ -1,0 +1,52 @@
+# The updater knows one version per file, and would write the first package's
+# new version into every `version =` line. A file with several is skipped,
+# without failing: the others still update.
+env USER=tester
+cd ck
+exec git init -q
+cp pkgs/overlays/40-plugins.nix $WORK/before.nix
+
+exec piste update-overlays --dry-run
+stdout '40-plugins\.nix: 2 version lines; per-entry updates aren''t supported, skipped'
+stdout '40-plugins +0\.1\.0 +\? +skipped'
+! stdout '40-plugins .*update available'
+
+exec piste update-overlays
+stdout '40-plugins\.nix: 2 version lines'
+cmp pkgs/overlays/40-plugins.nix $WORK/before.nix
+stdout '71-app +0\.1\.6 +0\.1\.7 +updated'
+grep 'version = "0.1.7"' pkgs/overlays/71-app.nix
+! grep 'acme' $WORK/calls
+
+-- replies/curl --
+{
+  "version": "0.1.7",
+  "targets": {
+    "macos-aarch64": {
+      "url": "https://releases.herdr.dev/app/0.1.7/herdr-app.tar.gz",
+      "sha256": "81af774cb0d934bf6c52b334b53270417d0d8f1d057148f97dbc2285568db11a"
+    }
+  }
+}
+-- ck/.piste --
+-- ck/flake.nix --
+{ outputs = _: { }; }
+-- ck/pkgs/overlays/40-plugins.nix --
+# @overlay-update github:acme/one
+# @overlay-update github:acme/two
+self: super: {
+  one = { version = "0.1.0"; };
+  two = {
+    version = "0.2.0";
+  };
+}
+-- ck/pkgs/overlays/71-app.nix --
+# @overlay-update herdr:app
+self: super: {
+  app = {
+    version = "0.1.6";
+    url = "https://releases.herdr.dev/app/${version}/${platform.asset}";
+    asset = "herdr-app.tar.gz";
+    hash = "0000000000000000000000000000000000000000000000000000000000000000";
+  };
+}

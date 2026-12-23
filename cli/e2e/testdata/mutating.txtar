@@ -73,7 +73,7 @@ run 12-update-declared update home-manager
 SHIM_EXIT_NIX=1 run 13-update-fail update home-manager
 printf '{"tag": "v2.0.0", "assets": [{"name": "tool-2.0.0-linux.tar.gz", "url": "https://dl/tool-2.0.0-linux.tar.gz"}]}' > $WORK/replies/gh
 run 15-overlays-dry update-overlays --dry-run
-printf 'path is /nix/store/x\n0abc123hash\n' > $WORK/replies/nix-prefetch-url
+printf 'path is /nix/store/x\n0ccccccccccccccccccccccccccccccccccccccccccccccccccc\n' > $WORK/replies/nix-prefetch-url
 run 16-overlays update-overlays
 cp "$N/pkgs/overlays/30-tool.nix" "$out/16-overlays.file"
 cp $WORK/fx/30-tool.nix "$N/pkgs/overlays/30-tool.nix"
@@ -128,8 +128,9 @@ final: prev: {
     pname = "tool";
     version = "1.0.0";
     src = prev.fetchurl {
+      url = "https://dl/${platform.asset}";
       asset = "tool-1.0.0-linux.tar.gz";
-      hash = "sha256-OLD";
+      hash = "0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     };
   };
 }

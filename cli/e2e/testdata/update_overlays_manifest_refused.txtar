@@ -1,0 +1,314 @@
+# piste update-overlays writes a manifest's url, version and sha512 into Nix
+# source, and CI commits and releases what it writes. A value that isn't what
+# the feed is known to publish is refused: the command fails, says which
+# platform and field, and leaves the file byte for byte as it was.
+env USER=tester
+cd ck
+exec git init -q
+cp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a quote in the url would close the Nix string
+cp $WORK/bad/url-nix-code.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# nothing may follow the file name
+cp $WORK/bad/url-newline.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# another host
+cp $WORK/bad/url-host.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# the dots in the host are literal
+cp $WORK/bad/url-host-dot.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# plain http
+cp $WORK/bad/url-scheme.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# another bucket on the same host
+cp $WORK/bad/url-path.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a path that climbs out
+cp $WORK/bad/url-traversal.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# the path's version isn't the manifest's
+cp $WORK/bad/url-version.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# another platform's download
+cp $WORK/bad/url-platform.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a $1 in the url
+cp $WORK/bad/url-dollar.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux url'
+stderr 'aarch64-linux: refusing the manifest''s url'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# 127 characters
+cp $WORK/bad/sha-short.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux sha512'
+stderr 'aarch64-linux: refusing the manifest''s sha512'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# uppercase hex
+cp $WORK/bad/sha-upper.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux sha512'
+stderr 'aarch64-linux: refusing the manifest''s sha512'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# Nix code after a good hash
+cp $WORK/bad/sha-nix-code.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux sha512'
+stderr 'aarch64-linux: refusing the manifest''s sha512'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a $1 in the hash
+cp $WORK/bad/sha-dollar.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux sha512'
+stderr 'aarch64-linux: refusing the manifest''s sha512'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a pre-release
+cp $WORK/bad/version-pre.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux version'
+stderr 'aarch64-linux: refusing the manifest''s version'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# two parts
+cp $WORK/bad/version-short.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux version'
+stderr 'aarch64-linux: refusing the manifest''s version'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# a $1 in the version
+cp $WORK/bad/version-dollar.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux version'
+stderr 'aarch64-linux: refusing the manifest''s version'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# Nix code in the version
+cp $WORK/bad/version-nix-code.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+! exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +\? +refused: aarch64-linux version'
+stderr 'aarch64-linux: refusing the manifest''s version'
+cmp pkgs/overlays/60-antigravity-cli.nix $WORK/before.nix
+
+# --dry-run refuses it too.
+! exec piste update-overlays --dry-run
+stdout 'refused: aarch64-linux version'
+
+# A good manifest still updates.
+cp $WORK/fx/linux-arm64.json $WORK/replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_arm64_json
+exec piste update-overlays
+stdout '60-antigravity-cli +1\.6\.1 +1\.6\.3 +updated'
+grep 'sha512 = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"' pkgs/overlays/60-antigravity-cli.nix
+
+-- fx/linux-arm64.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_darwin_arm64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-arm/cli_mac_arm64.tar.gz",
+  "sha512": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_darwin_amd64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-x64/cli_mac_x64.tar.gz",
+  "sha512": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+}
+-- replies/curl--fsSL-https___antigravity_cli_auto_updater_974169037036_us_central1_run_app_manifests_linux_amd64_json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_x64.tar.gz",
+  "sha512": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+}
+-- ck/.piste --
+-- ck/flake.nix --
+{ outputs = _: { }; }
+-- ck/pkgs/overlays/60-antigravity-cli.nix --
+# Not on GitHub: `piste update-overlays` reads its per-platform manifests and
+# rewrites version, url and sha512 in platformMap below.
+# @overlay-update manifest:antigravity-cli
+self: super:
+
+let
+  version = "1.6.1";
+
+  platformMap = {
+    "aarch64-darwin" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-arm/cli_mac_arm64.tar.gz";
+      sha512 = "old-aarch64-darwin";
+    };
+    "x86_64-darwin" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-x64/cli_mac_x64.tar.gz";
+      sha512 = "old-x86_64-darwin";
+    };
+    "x86_64-linux" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz";
+      sha512 = "old-x86_64-linux";
+    };
+    "aarch64-linux" = {
+      url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz";
+      sha512 = "old-aarch64-linux";
+    };
+  };
+
+  system = super.stdenv.hostPlatform.system;
+  platform = platformMap.${system} or (throw "antigravity-cli: unsupported platform ${system}");
+in
+{
+  antigravity-cli = super.hello;
+}
+-- bad/url-nix-code.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz\"; x = builtins.exec [ \"id\" ]; y = \"",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-newline.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz\n",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-host.json --
+{
+  "version": "1.6.3",
+  "url": "https://evil.example.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-host-dot.json --
+{
+  "version": "1.6.3",
+  "url": "https://storageXgoogleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-scheme.json --
+{
+  "version": "1.6.3",
+  "url": "http://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-path.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/someone-else/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-traversal.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/../../cli.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-version.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-platform.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/url-dollar.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli$1linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/sha-short.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d"
+}
+-- bad/sha-upper.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4D4"
+}
+-- bad/sha-nix-code.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"; x = \""
+}
+-- bad/sha-dollar.json --
+{
+  "version": "1.6.3",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4$1"
+}
+-- bad/version-pre.json --
+{
+  "version": "1.6.3-rc1",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/version-short.json --
+{
+  "version": "1.6",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/version-dollar.json --
+{
+  "version": "1.6.$1",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}
+-- bad/version-nix-code.json --
+{
+  "version": "1.6.3\"; x = \"",
+  "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-arm/cli_linux_arm64.tar.gz",
+  "sha512": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+}

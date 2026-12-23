@@ -1,0 +1,249 @@
+# piste update-overlays writes a GitHub release's version and asset hashes into
+# Nix source, and CI commits and releases it. A tag, asset url or hash that isn't
+# what the file already has the shape of is refused: exit non-zero, naming the
+# overlay and field, the file byte for byte as it was.
+env USER=tester
+cd ck
+exec git init -q
+cp pkgs/overlays/30-tool.nix $WORK/before.nix
+
+# Nix code in the tag
+cp $WORK/bad/tag-nix-code.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: version'
+stderr '30-tool: refusing the release''s version'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# a $1 in the tag
+cp $WORK/bad/tag-dollar.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: version'
+stderr '30-tool: refusing the release''s version'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# a suffix no overlay uses
+cp $WORK/bad/tag-suffix.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: version'
+stderr '30-tool: refusing the release''s version'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# only one leading v is a version
+cp $WORK/bad/tag-vv.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: version'
+stderr '30-tool: refusing the release''s version'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# nothing may follow the version
+cp $WORK/bad/tag-newline.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: version'
+stderr '30-tool: refusing the release''s version'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# Nix code in an asset url
+cp $WORK/bad/url-nix-code.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# another host
+cp $WORK/bad/url-host.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# another repository
+cp $WORK/bad/url-repo.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# plain http
+cp $WORK/bad/url-scheme.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# another release's asset
+cp $WORK/bad/url-tag.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# a $1 in the url
+cp $WORK/bad/url-dollar.gh $WORK/replies/gh
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-mac url'
+stderr '30-tool: refusing the release''s tool-mac url'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# Nix code after a hash
+cp $WORK/bad/hash-nix-code.nix-prefetch-url $WORK/replies/nix-prefetch-url
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-linux hash'
+stderr '30-tool: refusing the release''s tool-linux hash'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/nix-prefetch-url $WORK/replies/nix-prefetch-url
+
+# a $1 in a hash
+cp $WORK/bad/hash-dollar.nix-prefetch-url $WORK/replies/nix-prefetch-url
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-linux hash'
+stderr '30-tool: refusing the release''s tool-linux hash'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/nix-prefetch-url $WORK/replies/nix-prefetch-url
+
+# hex where the file has base32
+cp $WORK/bad/hash-hex.nix-prefetch-url $WORK/replies/nix-prefetch-url
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-linux hash'
+stderr '30-tool: refusing the release''s tool-linux hash'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/nix-prefetch-url $WORK/replies/nix-prefetch-url
+
+# SRI where the file has base32
+cp $WORK/bad/hash-sri.nix-prefetch-url $WORK/replies/nix-prefetch-url
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-linux hash'
+stderr '30-tool: refusing the release''s tool-linux hash'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/nix-prefetch-url $WORK/replies/nix-prefetch-url
+
+# 51 characters
+cp $WORK/bad/hash-short.nix-prefetch-url $WORK/replies/nix-prefetch-url
+! exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +refused: tool-linux hash'
+stderr '30-tool: refusing the release''s tool-linux hash'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/nix-prefetch-url $WORK/replies/nix-prefetch-url
+
+# GitHub out of reach: nothing written, and not a failure.
+rm $WORK/replies/gh
+exec piste update-overlays
+stdout '30-tool +1\.0\.0 +\? +error'
+cmp pkgs/overlays/30-tool.nix $WORK/before.nix
+cp $WORK/good/gh $WORK/replies/gh
+
+# A url the file's own template can't account for is refused.
+cp pkgs/overlays/30-tool.nix $WORK/keep.nix
+cp $WORK/fx/no-url.nix pkgs/overlays/30-tool.nix
+! exec piste update-overlays
+stdout 'refused: tool-linux url'
+cmp pkgs/overlays/30-tool.nix $WORK/fx/no-url.nix
+cp $WORK/keep.nix pkgs/overlays/30-tool.nix
+
+# A good release still updates.
+exec piste update-overlays
+stdout '30-tool +1\.0\.0 +1\.0\.1 +updated'
+grep 'version = "1.0.1"' pkgs/overlays/30-tool.nix
+grep 'hash = "1ccccccccccccccccccccccccccccccccccccccccccccccccccc";' pkgs/overlays/30-tool.nix
+
+-- ck/.piste --
+-- ck/flake.nix --
+{ outputs = _: { }; }
+-- ck/pkgs/overlays/30-tool.nix --
+# @overlay-update github:acme/tool
+self: super:
+let
+  version = "1.0.0";
+  platformMap = {
+    "x86_64-linux" = {
+      asset = "tool-linux";
+      hash = "0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    };
+    "aarch64-darwin" = {
+      asset = "tool-mac";
+      hash = "0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    };
+  };
+  platform = platformMap.${super.stdenv.hostPlatform.system};
+in
+{
+  tool = super.fetchurl {
+    url = "https://github.com/acme/tool/releases/download/v${version}/${platform.asset}";
+    sha256 = platform.hash;
+  };
+}
+-- good/gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- replies/gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- good/nix-prefetch-url --
+path is '/nix/store/x-tool'
+1ccccccccccccccccccccccccccccccccccccccccccccccccccc
+-- replies/nix-prefetch-url --
+path is '/nix/store/x-tool'
+1ccccccccccccccccccccccccccccccccccccccccccccccccccc
+-- bad/tag-nix-code.gh --
+{"tag": "v1.0.1\"; x = \"", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/tag-dollar.gh --
+{"tag": "v1.0.$1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/tag-suffix.gh --
+{"tag": "v1.0.1-rc1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/tag-vv.gh --
+{"tag": "vv1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/tag-newline.gh --
+{"tag": "v1.0.1\n", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/url-nix-code.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-mac\"; x = \""}]}
+-- bad/url-host.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://evil.example.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/url-repo.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/someone/else/releases/download/v1.0.1/tool-mac"}]}
+-- bad/url-scheme.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "http://github.com/acme/tool/releases/download/v1.0.1/tool-mac"}]}
+-- bad/url-tag.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v0.9.0/tool-mac"}]}
+-- bad/url-dollar.gh --
+{"tag": "v1.0.1", "assets": [{"name": "tool-linux", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-linux"}, {"name": "tool-mac", "url": "https://github.com/acme/tool/releases/download/v1.0.1/tool-$1"}]}
+-- bad/hash-nix-code.nix-prefetch-url --
+path is '/nix/store/x-tool'
+1ccccccccccccccccccccccccccccccccccccccccccccccccccc"; x = "
+-- bad/hash-dollar.nix-prefetch-url --
+path is '/nix/store/x-tool'
+1ccccccccccccccccccccccccccccccccccccccccccccccccc$1
+-- bad/hash-hex.nix-prefetch-url --
+path is '/nix/store/x-tool'
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+-- bad/hash-sri.nix-prefetch-url --
+path is '/nix/store/x-tool'
+sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+-- bad/hash-short.nix-prefetch-url --
+path is '/nix/store/x-tool'
+1cccccccccccccccccccccccccccccccccccccccccccccccccc
+-- fx/no-url.nix --
+# @overlay-update github:acme/tool
+self: super:
+let
+  version = "1.0.0";
+  platformMap = {
+    "x86_64-linux" = {
+      asset = "tool-linux";
+      hash = "0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    };
+  };
+  platform = platformMap.${super.stdenv.hostPlatform.system};
+in
+{
+  tool = super.fetchurl {
+    sha256 = platform.hash;
+  };
+}

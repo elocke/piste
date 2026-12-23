@@ -1,0 +1,165 @@
+# The same for herdr's feed: its version, urls and sha256 are checked before
+# anything is written (update_overlays_github_refused.txtar).
+env USER=tester
+cd ck
+exec git init -q
+cp pkgs/overlays/71-app.nix $WORK/before.nix
+
+# Nix code in the version
+cp $WORK/bad/version-nix-code.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: version'
+stderr '71-app: refusing the release''s version'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# a $1 in the version
+cp $WORK/bad/version-dollar.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: version'
+stderr '71-app: refusing the release''s version'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# the feed has no v
+cp $WORK/bad/version-v.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: version'
+stderr '71-app: refusing the release''s version'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# Nix code in the url
+cp $WORK/bad/url-nix-code.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz url'
+stderr '71-app: refusing the release''s herdr-app.tar.gz url'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# another host
+cp $WORK/bad/url-host.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz url'
+stderr '71-app: refusing the release''s herdr-app.tar.gz url'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# the other feed's download
+cp $WORK/bad/url-kind.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz url'
+stderr '71-app: refusing the release''s herdr-app.tar.gz url'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# another version's download
+cp $WORK/bad/url-version.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz url'
+stderr '71-app: refusing the release''s herdr-app.tar.gz url'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# a $1 in the url
+cp $WORK/bad/url-dollar.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz url'
+stderr '71-app: refusing the release''s herdr-app.tar.gz url'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# Nix code after a good hash
+cp $WORK/bad/sha-nix-code.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz hash'
+stderr '71-app: refusing the release''s herdr-app.tar.gz hash'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# a $1 in the hash
+cp $WORK/bad/sha-dollar.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz hash'
+stderr '71-app: refusing the release''s herdr-app.tar.gz hash'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# uppercase hex
+cp $WORK/bad/sha-upper.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz hash'
+stderr '71-app: refusing the release''s herdr-app.tar.gz hash'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# base32 where the file has hex
+cp $WORK/bad/sha-base32.curl $WORK/replies/curl
+! exec piste update-overlays
+stdout '71-app +1\.0\.0 +\? +refused: herdr-app.tar.gz hash'
+stderr '71-app: refusing the release''s herdr-app.tar.gz hash'
+cmp pkgs/overlays/71-app.nix $WORK/before.nix
+cp $WORK/good/curl $WORK/replies/curl
+
+# --dry-run refuses a bad version too.
+cp $WORK/bad/version-dollar.curl $WORK/replies/curl
+! exec piste update-overlays --dry-run
+stdout 'refused: version'
+cp $WORK/good/curl $WORK/replies/curl
+
+# A good release still updates.
+exec piste update-overlays
+stdout '71-app +1\.0\.0 +1\.0\.1 +updated'
+grep 'version = "1.0.1"' pkgs/overlays/71-app.nix
+grep 'hash = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";' pkgs/overlays/71-app.nix
+
+-- ck/.piste --
+-- ck/flake.nix --
+{ outputs = _: { }; }
+-- ck/pkgs/overlays/71-app.nix --
+# @overlay-update herdr:app
+self: super:
+let
+  version = "1.0.0";
+  platformMap = {
+    "aarch64-darwin" = {
+      asset = "herdr-app.tar.gz";
+      hash = "0000000000000000000000000000000000000000000000000000000000000000";
+    };
+  };
+  platform = platformMap.${super.stdenv.hostPlatform.system};
+in
+{
+  tool = super.fetchurl {
+    url = "https://releases.herdr.dev/app/${version}/${platform.asset}";
+    sha256 = platform.hash;
+  };
+}
+-- good/curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- replies/curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/version-nix-code.curl --
+{"version": "1.0.1\"; x = \"", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/version-dollar.curl --
+{"version": "1.0.$1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/version-v.curl --
+{"version": "v1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/url-nix-code.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1\"; x = \"/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/url-host.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://evil.example.com/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/url-kind.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/core/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/url-version.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/0.9.0/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/url-dollar.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/$1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"}}}
+-- bad/sha-nix-code.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\"; x = \""}}}
+-- bad/sha-dollar.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5$1"}}}
+-- bad/sha-upper.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5"}}}
+-- bad/sha-base32.curl --
+{"version": "1.0.1", "targets": {"macos-aarch64": {"url": "https://releases.herdr.dev/app/1.0.1/herdr-app.tar.gz", "sha256": "1ccccccccccccccccccccccccccccccccccccccccccccccccccc"}}}
