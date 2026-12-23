@@ -292,7 +292,8 @@ Run `piste agents update` inside the overlay:
 - **`--all`** moves every text skill. A skill whose `ref` is a version tag
   goes to the newest tag with the same prefix: `v1.3.2` to `v2.0.0`,
   `skill-v4.8.0` to `skill-v4.9.0`. Majors are included, pre-releases are
-  skipped. A skill with no `ref`, or with a branch, goes to its newest commit.
+  skipped. Calendar tags (a major that looks like a year, `v2026.9.24`) and
+  semver tags don't move to each other. A skill with no `ref`, or with a branch, goes to its newest commit.
   One whose `ref` is a full commit stays.
 - **What runs code waits for you.** Hooks, MCP servers, tools, Codex plugins,
   and Claude plugins together with their marketplace are not moved by `--all`:

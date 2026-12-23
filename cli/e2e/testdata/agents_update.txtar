@@ -203,6 +203,8 @@ git -C work/skills add .
 git -C work/skills commit -qm one
 git -C work/skills tag v1.0.0
 git -C work/skills tag skill-v4.8.0
+# A calendar tag from before the repo went semver: never "newer".
+git -C work/skills tag v2024.9.24
 git -C work/skills push -q --tags origin main
 sed -i.bak "s/COMMIT/$(git -C work/skills rev-parse HEAD)/" zone/agents/agents.toml want-all.toml
 rm zone/agents/agents.toml.bak

@@ -40,11 +40,19 @@ func tagVersionOf(s string) (Version, bool) {
 	return ParseVersion("v" + s)
 }
 
+// calendar: v's major looks like a year (2026.9.24), not a semver major.
+func calendar(v Version) bool { return v.Major >= 1000 }
+
 // NewestTag is the tag to move to from current: the highest version among
-// tags with current's own prefix (v…, skill-v…, or none), majors included and
-// pre-releases skipped. It is current when nothing is newer, and false when
-// current isn't a version tag (a branch, a commit, a moving tag like v4), so
-// there is nothing to compare.
+// tags with current's own prefix (v…, skill-v…, or none) and versioning
+// scheme, majors included and pre-releases skipped. It is current when nothing
+// is newer, and false when current isn't a version tag (a branch, a commit, a
+// moving tag like v4), so there is nothing to compare.
+//
+// The scheme is calendar or not: a version whose major is 1000 or more looks
+// like a year. A tag counts only when it and current agree, so a repo that
+// went from v2026.9.24 to v0.23.0 isn't moved back to its old calendar tag.
+// Nor is a pin on a calendar tag moved across to the semver ones.
 func NewestTag(current string, tags []string) (string, bool) {
 	prefix, best, pre, ok := splitTag(current)
 	if !ok {
@@ -58,7 +66,7 @@ func NewestTag(current string, tags []string) (string, bool) {
 		}
 		v, isVersion := tagVersionOf(rest)
 		// A pre-release moves to its own release too.
-		if isVersion && (best.Less(v) || (pre && v == best)) {
+		if isVersion && calendar(v) == calendar(best) && (best.Less(v) || (pre && v == best)) {
 			newest, best, pre = t, v, false
 		}
 	}
