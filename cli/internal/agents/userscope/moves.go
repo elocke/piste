@@ -61,6 +61,7 @@ type mover struct {
 	report          *Report
 	moves           map[string]bool   // "kind key"
 	manifests       map[string]string // agents.toml path -> its new text
+	refWas          map[string]string // skill -> its ref before the new tag
 	tags            map[string]map[string]string
 	trees           map[string]string // "url rev" -> a repo with that rev
 	tmp             string
@@ -68,7 +69,7 @@ type mover struct {
 
 func newMover(z *Zone, old ByKind, names map[string]bool, fromInstalled bool) *mover {
 	return &mover{z: z, old: old, names: names, fromInstalled: fromInstalled, report: &Report{},
-		moves: map[string]bool{}, manifests: map[string]string{}, tags: map[string]map[string]string{}, trees: map[string]string{}}
+		moves: map[string]bool{}, manifests: map[string]string{}, refWas: map[string]string{}, tags: map[string]map[string]string{}, trees: map[string]string{}}
 }
 
 func (m *mover) close() {
@@ -116,7 +117,7 @@ func (m *mover) decide(obs Observer) error {
 		}
 		if why := m.held("codex.plugin", pid); why != "" {
 			m.report.Held = append(m.report.Held, Pin{Kind: "codex.plugin", Name: pid, From: gs(m.old["codex.plugin"][pid], "version"), Reason: why})
-		} else if !m.all() {
+		} else if !m.all() || m.fromInstalled {
 			m.moves["codex.plugin "+pid] = true
 		}
 	}
@@ -154,10 +155,13 @@ func (m *mover) decideSkills() error {
 		if err != nil {
 			return err
 		}
-		newest, err := m.newerTag(url, gs(it, "ref"))
+		ref := gs(it, "ref")
+		newest, err := m.newerTag(url, ref)
 		why := ""
 		if err == nil && newest != "" {
-			why, err = m.moveRef("skill", name, url, newest, skillDir(it))
+			if why, err = m.moveRef("skill", name, url, newest, skillDir(it)); err == nil && why == "" {
+				m.refWas[name] = ref
+			}
 		}
 		if err != nil {
 			if !m.unreached(name, err) {
@@ -191,6 +195,30 @@ func (m *mover) unreached(name string, err error) bool {
 	p := Pin{Kind: "skill", Name: name, From: pinText(m.z.Decls["skill"][name], m.old["skill"][name]), Reason: oneLine(err)}
 	m.report.Unreached = append(m.report.Unreached, p)
 	return true
+}
+
+// unmove puts a skill's ref back to what it was before this update, in its
+// declaration and in the new text of its agents.toml, which is dropped when no
+// other edit is left in it.
+func (m *mover) unmove(name string) error {
+	was, ok := m.refWas[name]
+	if !ok {
+		return nil
+	}
+	it := m.z.Decls["skill"][name]
+	if err := m.setValue("skill", name, "ref", gs(it, "ref"), was); err != nil {
+		return err
+	}
+	it["ref"] = was
+	f := gs(it, "_file")
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return err
+	}
+	if string(b) == m.manifests[f] {
+		delete(m.manifests, f)
+	}
+	return nil
 }
 
 // newestSkill is the commit a skill's ref is at now. A branch can drop the
@@ -377,6 +405,75 @@ func (m *mover) offerMarketplace(p Pin, it, prev Item) error {
 	p.Link = compareLink(gs(it, "source"), gs(prev, "commit"), commit)
 	m.report.NeedsOK = append(m.report.NeedsOK, p)
 	return nil
+}
+
+// offerCodex reports the version Codex lists for a plugin when it is a stable
+// one above the locked version was; an older one or a pre-release isn't
+// offered.
+func (m *mover) offerCodex(pid, was string, listed *Obj) {
+	now := pstr(jsonToTOML(listed.Get("version")))
+	if now == was {
+		return
+	}
+	pin := Pin{Kind: "codex.plugin", Name: pid, From: was, To: now}
+	newest, ok := release.NewestTag(was, []string{now})
+	switch {
+	case !ok:
+		pin.Reason = "its version isn't X.Y.Z"
+		m.report.Skipped = append(m.report.Skipped, pin)
+	case newest == now:
+		pin.Link = m.codexLink(listed, was, now)
+		m.report.NeedsOK = append(m.report.NeedsOK, pin)
+	}
+}
+
+// codexLink is where to read what changed in a listed Codex plugin, "" when
+// its source gives nowhere: the npm page, or GitHub's page for the version
+// tags of the repo it (or its marketplace) comes from.
+func (m *mover) codexLink(listed *Obj, was, now string) string {
+	src, _ := listed.Get("source").(*Obj)
+	if src == nil {
+		return ""
+	}
+	url := ""
+	switch str(src.Get("source")) {
+	case "npm":
+		if truthy(src.Get("registry")) { // another registry has other pages
+			return ""
+		}
+		return registryLink("npm:"+str(src.Get("package")), now)
+	case "git", "git-subdir":
+		url = str(src.Get("url"))
+	case "local":
+		if market, _ := listed.Get("marketplaceSource").(*Obj); market != nil && str(market.Get("sourceType")) == "git" {
+			url = str(market.Get("source"))
+		}
+	}
+	repo, ok := strings.CutPrefix(url, "https://github.com/")
+	if !ok {
+		return ""
+	}
+	repo = strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
+	tags, err := m.tagsOf("https://github.com/" + repo + ".git")
+	if err != nil {
+		return "" // only the link is lost
+	}
+	tagOf := func(version string) string {
+		for _, t := range []string{"v" + version, version} {
+			if _, ok := tags[t]; ok {
+				return t
+			}
+		}
+		return ""
+	}
+	from, to := tagOf(was), tagOf(now)
+	switch {
+	case to == "":
+		return ""
+	case from == "":
+		return "https://github.com/" + repo + "/releases/tag/" + to
+	}
+	return "https://github.com/" + repo + "/compare/" + from + "..." + to
 }
 
 // packageOf is the npm or PyPI package and version an mcp, hook or tool item

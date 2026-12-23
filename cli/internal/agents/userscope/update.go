@@ -317,6 +317,10 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 		commit := gs(prev, "commit")
 		if mv.held("skill", name) == "" || commit == "" || !eqv(prev["source"], it["source"]) || !eqv(prev["ref"], it["ref"]) {
 			if commit, err = mv.newestSkill(name, url, prev); err != nil {
+				// Its lock entry stays as it was, so agents.toml must too.
+				if back := mv.unmove(name); back != nil {
+					return nil, back
+				}
 				if !mv.unreached(name, err) {
 					return nil, err
 				}
@@ -476,13 +480,13 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 	for _, pid := range sortedKeys(z.Decls["codex.plugin"]) {
 		if keep("codex.plugin", pid, func(Item) bool { return true }) {
 			if p, ok := seen[pid]; ok && mv.all() && mv.held("codex.plugin", pid) == "" {
-				if now, was := pstr(jsonToTOML(p.Get("version"))), gs(old["codex.plugin"][pid], "version"); now != was {
-					mv.report.NeedsOK = append(mv.report.NeedsOK, Pin{Kind: "codex.plugin", Name: pid, From: was, To: now})
-				}
+				mv.offerCodex(pid, gs(old["codex.plugin"][pid], "version"), p)
 			}
 			continue
 		}
-		if prev, ok := old["codex.plugin"][pid]; seen == nil && ok {
+		// Without Codex's list, or (from installed, everything) a plugin that
+		// isn't installed here, the locked entry stays.
+		if prev, ok := old["codex.plugin"][pid]; ok && (seen == nil || (seen[pid] == nil && fromInstalled && mv.all())) {
 			nw["codex.plugin"][pid] = prev
 			continue
 		}
