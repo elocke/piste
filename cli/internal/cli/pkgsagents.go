@@ -52,7 +52,7 @@ func (a *App) agentPlan(dir string, preview bool, progress io.Writer) (*userscop
 // and what it leaves, and why.
 func (a *App) sayAgentPlan(plan *userscope.UpdatePlan, moved string) {
 	r := plan.Report
-	if len(plan.Changes)+len(r.NeedsOK)+len(r.Held)+len(r.Kept)+len(r.Unreached)+len(r.Skipped) == 0 {
+	if len(plan.Changes)+len(r.NeedsOK)+len(r.Held)+len(r.Kept)+len(r.Unreached)+len(r.Unlocked)+len(r.Incomplete)+len(r.Skipped) == 0 {
 		a.info("Agent pins: up to date")
 		return
 	}
@@ -117,7 +117,7 @@ func (r *updateRun) agents() error {
 	}
 	a.sayAgentPlan(plan, moved)
 	r.needsOK = plan.NeedsOK
-	return stepOK(len(plan.Unreached) == 0)
+	return stepOK(len(plan.Unreached)+len(plan.Unlocked) == 0)
 }
 
 // declaredRefs is each skill's ref in an agents.toml.
@@ -138,9 +138,10 @@ func declaredRefs(text []byte) (map[string]string, error) {
 // movedPin says whether the update itself moved a pin, from its lock entries
 // and the refs in agents.toml before the step: a skill (the one kind that moves
 // unasked) that was locked as it is declared. Any other change follows the
-// declarations: an item added or removed, or one changed by hand since.
+// declarations: an item added or removed, or one changed by hand since. Nor is
+// an incomplete entry filled in a move: a build would refuse the old one.
 func movedPin(c userscope.Change, was, now userscope.Item, declared map[string]string) bool {
-	if c.Op != "~" || c.Kind != "skill" || was["source"] != now["source"] || was["path"] != now["path"] {
+	if c.Op != "~" || c.Kind != "skill" || was["source"] != now["source"] || was["path"] != now["path"] || userscope.SkillLacks(was) != "" {
 		return false
 	}
 	ref, _ := was["ref"].(string)

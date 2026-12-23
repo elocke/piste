@@ -149,6 +149,18 @@ cp agents/agents.lock $WORK/kept.lock
 exec piste agents update --base $WORK/home/piste/agents/agents.base.toml
 cmp agents/agents.lock $WORK/kept.lock
 
+# A lock entry without its narHash, which the update filled in, isn't put back
+# incomplete: the build would refuse it.
+exec sh $WORK/reset.sh
+exec sh -c 'sed /^narHash/d $WORK/before.lock > agents/agents.lock'
+env NH_FAILS=follow
+! exec piste pkgs update --no-switch
+stdout 'Built without them'
+! stdout 'agent pin ~ skill one'
+grep '^narHash *= "sha256-of-' agents/agents.lock
+grep '^ref    = "v2.0.0"$' agents/agents.toml
+grep '^ref *= "v2.0.0"$' agents/agents.lock
+
 # With nothing but those, there is nothing to roll back.
 exec sh $WORK/reset.sh
 cp $WORK/unmarked.flake.nix flake.nix

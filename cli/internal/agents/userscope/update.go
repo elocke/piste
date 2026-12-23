@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -313,34 +312,40 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 	}
 	for _, name := range sortedKeys(z.Decls["skill"]) {
 		it := z.Decls["skill"][name]
-		same := func(e Item) bool { return sameSkill(e, it) }
-		if keep("skill", name, same) {
+		prev := old["skill"][name]
+		lacks := SkillLacks(prev)
+		if keep("skill", name, func(e Item) bool { return sameSkill(e, it) && lacks == "" }) {
 			continue
 		}
-		if slices.ContainsFunc(mv.report.Unreached, func(p Pin) bool { return p.Name == name }) {
-			if e, ok := old["skill"][name]; ok {
-				nw["skill"][name] = e
+		// Given up on: its entry stays as it is, whatever it is.
+		asItWas := func() {
+			if prev != nil {
+				nw["skill"][name] = prev
 			}
+		}
+		if mv.gaveUp(name) {
+			asItWas()
 			continue
 		}
 		url, err := githubURL(gs(it, "source"))
 		if err != nil {
 			return nil, err
 		}
-		prev := old["skill"][name]
-		commit := gs(prev, "commit")
-		if mv.held("skill", name) == "" || commit == "" || !eqv(prev["source"], it["source"]) || !eqv(prev["ref"], it["ref"]) {
+		// A held skill stays at its commit, and so does one that isn't moving
+		// and only has its entry completed.
+		commit := lockedCommit(prev)
+		stays := mv.held("skill", name) != "" && eqv(prev["source"], it["source"]) && eqv(prev["ref"], it["ref"]) ||
+			!mv.moving("skill", name) && sameSkill(prev, it)
+		if commit == "" || !stays {
 			if commit, err = mv.newestSkill(name, url, prev); err != nil {
 				if err = mv.leave(name, err); err != nil {
 					return nil, err
 				}
-				if prev != nil {
-					nw["skill"][name] = prev
-				}
+				asItWas()
 				continue
 			}
 		}
-		if gs(prev, "commit") == commit && same(prev) && truthyT(prev["narHash"]) {
+		if gs(prev, "commit") == commit && sameSkill(prev, it) && lacks == "" {
 			nw["skill"][name] = prev
 			continue
 		}
@@ -356,11 +361,12 @@ func (mv *mover) lock(obs Observer, out io.Writer, nix, claude string) (ByKind, 
 				if err = mv.leave(name, err); err != nil {
 					return nil, err
 				}
-				if prev != nil {
-					nw["skill"][name] = prev
-				}
+				asItWas()
 				continue
 			}
+		}
+		if prev != nil && lacks != "" {
+			mv.report.Incomplete = append(mv.report.Incomplete, Pin{Kind: "skill", Name: name, From: pinText(it, prev), Reason: lacks})
 		}
 		e := Item{"name": name, "source": it["source"], "path": pathOr(it), "commit": commit, "narHash": narHash, "fetched": Today()}
 		if v, ok := it["ref"]; ok {
