@@ -19,8 +19,8 @@ setting), this is for you. This checkout is the engine; their settings are in
 - Edit the overlay, not the engine. What's on every machine is in `home.nix`; one machine's
   is in `hosts/<host>.nix`. `piste-config` skill shows where each change goes.
 - `git add -N` a new file, then check with `PISTE_AI=none piste fix` (or `piste build`).
-- Never run `piste switch`, `update`, `pkgs update`, `host`, `adopt`, `secrets`, `github`
-  or `clean`, nor `git push`, `sudo` or `brew install` / `npm install -g`. The person runs those.
+- Never run `piste switch`, `rollback`, `update`, `pkgs update`, `host`, `adopt`, `secrets`,
+  `github` or `clean`, nor `git push`, `sudo` or `brew install` / `npm install -g`. The person does.
 - Never put a secret's value in a .nix file: the Nix store is readable by every user on
   the machine. Secrets live encrypted (`piste secrets edit`), and an exported variable
   reaches every process the shell starts.
