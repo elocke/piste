@@ -20,6 +20,9 @@ changes in with it isn't released.
 
 ## Unreleased
 
+## v0.5.1 (2026-12-28)
+- Inputs updated (flake.lock).
+
 ## v0.5.0 (2026-12-23)
 - When `piste pkgs update`'s build fails with a release-following input or an agent pin moved, it puts them back (with any hash it re-derived), builds once more with only the plain input update (re-deriving a marked hash that needs it), and names what it rolled back. Lock changes that follow your own edits of `agents.toml` (a skill declared, removed or changed) stay. If that build works, the run switches and carries on, and exits 1; if not, nothing is switched.
 - `piste pkgs update` moves your overlay's agent pins (`agents/agents.lock`) before the build, as `piste agents update --all` does, and lists what moved, what needs your OK and what is held or kept. What needs your OK is listed again at the end of the run, below the build's output. A skill whose repo can't be read, or whose files Nix can't fetch, is left as locked and the run exits 1; if its lock entry doesn't match your `agents.toml` or is incomplete, it is named as one that can't be locked. An incomplete entry is reported, and filled in when the skill can be fetched; `--only agents` runs this alone. `--dry-run` and `piste pkgs` show the plan from refs and commits alone: they prefetch no skill and install no plugin to read its version. A skill on a branch, or a marketplace on one that you move by name, now stays when its path is gone at the newest commit. Without an `agents.lock`, nothing changes.
